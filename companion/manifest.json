@@ -1,0 +1,32 @@
+{
+	"id": "videon-liveedge",
+	"name": "videon-liveedge",
+	"shortname": "liveedge",
+	"description": "Remote control of Videon's LiveEdge recording and streaming appliance.",
+	"version": "1.0.9",
+	"license": "MIT",
+	"repository": "git+https://github.com/VideonLabs/liveedge-compute-code-examples",
+	"bugs": "https://github.com/VideonLabs/liveedge-compute-code-examples",
+	"maintainers": [
+		{
+			"name": "Paul Brown",
+			"email": "paul@videonlabs.com"
+		}
+	],
+	"legacyIds": [],
+	"runtime": {
+		"type": "node18",
+		"api": "nodejs-ipc",
+		"apiVersion": "0.0.0",
+		"entrypoint": "../index.js"
+	},
+	"manufacturer": "Videon",
+	"products": [
+		"LiveEdge"
+	],
+	"keywords": [
+		"Stream",
+		"Encode",
+		"Recording"
+	]
+}
