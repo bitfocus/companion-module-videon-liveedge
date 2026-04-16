@@ -98,6 +98,10 @@ module.exports = {
 				variableId: `ip_info`,
 			},
 			{
+				name: `Platform Info`,
+				variableId: `platform_info`,
+			},
+			{
 				name: `MAC Address`,
 				variableId: `mac_address`,
 			},
@@ -109,8 +113,94 @@ module.exports = {
 				name: `Serial Number`,
 				variableId: `serial_number`,
 			},
-
-
+			{
+				name: `SCTE35 Decoded Raw`,
+				variableId: `scte35_decoded_raw`,
+			},
+			{
+				name: `SCTE35 Identifier`,
+				variableId: `scte35_identifier`,
+			},
+			{
+				name: `SCTE35 Last Command`,
+				variableId: `scte35_last_command`,
+			},
+			{
+				name: `SCTE35 Last Command Detail`,
+				variableId: `scte35_last_command_detail`,
+			},
+			{
+				name: `SCTE35 Event ID Hex`,
+				variableId: `scte35_segmentation_event_id_hex`,
+			},
+			{
+				name: `SCTE35 Segmentation Type ID`,
+				variableId: `scte35_segmentation_type_id`,
+			},
+			{
+				name: `SCTE35 Duration Seconds`,
+				variableId: `scte35_duration_seconds`,
+			},
+			{
+				name: `SCTE35 UPID Type`,
+				variableId: `scte35_upid_type`,
+			},
+			{
+				name: `SCTE35 UPID Hex`,
+				variableId: `scte35_upid_hex`,
+			},
+			{
+				name: `SCTE35 Segment Number`,
+				variableId: `scte35_segment_num`,
+			},
+			{
+				name: `SCTE35 Segments Expected`,
+				variableId: `scte35_segments_expected`,
+			},
+			{
+				name: `SCTE35 Delivery Not Restricted`,
+				variableId: `scte35_delivery_not_restricted`,
+			},
+			{
+				name: `SCTE35 Web Delivery Allowed`,
+				variableId: `scte35_web_delivery_allowed`,
+			},
+			{
+				name: `SCTE35 No Regional Blackout`,
+				variableId: `scte35_no_regional_blackout`,
+			},
+			{
+				name: `SCTE35 Archive Allowed`,
+				variableId: `scte35_archive_allowed`,
+			},
+			{
+				name: `SCTE35 Device Restrictions`,
+				variableId: `scte35_device_restrictions`,
+			},
+			{
+				name: `Audio Levels Raw`,
+				variableId: `audio_levels`,
+			},
+			{
+				name: `Audio Level Summary`,
+				variableId: `audio_level_summary`,
+			},
+			{
+				name: `Audio Level CH1 200ms dB`,
+				variableId: `audio_level_ch1_db_200ms`,
+			},
+			{
+				name: `Audio Level CH2 200ms dB`,
+				variableId: `audio_level_ch2_db_200ms`,
+			},
+			{
+				name: `Audio Level CH1 5s dB`,
+				variableId: `audio_level_ch1_db_5s`,
+			},
+			{
+				name: `Audio Level CH2 5s dB`,
+				variableId: `audio_level_ch2_db_5s`,
+			},
 		])
 	},
 

@@ -1,361 +1,824 @@
 const { InstanceStatus } = require('@companion-module/base')
-const fs = require('fs')
-const path = require('path')
+const { buildSegmentationDescriptor, decodeSegmentationDescriptorHex, describeSegmentationType } = require('./scte35')
+
+function createBooleanOption(id, label, defaultValue, tooltip) {
+	return {
+		type: 'checkbox',
+		id,
+		label,
+		default: defaultValue,
+		tooltip,
+	}
+}
+
+function createDropdownOption(id, label, defaultValue, choices, tooltip) {
+	return {
+		type: 'dropdown',
+		id,
+		label,
+		default: defaultValue,
+		choices,
+		allowCustom: false,
+		tooltip,
+	}
+}
+
 module.exports = {
 	updateActions() {
-		let self = this // required to have referenece to outer `this`
-		if (!self.STATE.out_streams_info || self.STATE.out_streams_info.length === 0) {
-			self.log('warn', 'Skipping action definition: out_streams_info not ready')
-			return
+		const streamChoices = this.getOutStreamChoices()
+		const inputChoices = this.getInputChoices()
+		const videoEncoderChoices = this.getVideoEncoderChoices()
+		const audioEncoderChoices = this.getAudioEncoderChoices()
+
+		const refreshAfterAction = async () => {
+			if (typeof this.requestActionRefresh === 'function') {
+				await this.requestActionRefresh()
+			} else if (typeof this.pollNow === 'function') {
+				await this.pollNow()
+			} else {
+				this.checkVariables()
+				this.checkFeedbacks()
+			}
 		}
 
-		const choicesList = self.STATE.out_streams_info.map(stream => ({
-			id: String(stream.out_stream_id),
-			label: stream.name ? `${stream.name} (${stream.out_stream_id})` : `Stream ${stream.out_stream_id}`
-		}))
+		const createSetInputAction = (hwChannel) => {
+			const choices = this.getInputTypeChoices(hwChannel)
+			return {
+				name: `Set Input Source ${hwChannel}`,
+				description: `Set input type for hardware input ${hwChannel}`,
+				options: [
+					createBooleanOption('enableInputChange', 'Enable Input Type Change', true),
+					createDropdownOption('inputType', 'Input Type', choices[0]?.id || '', choices),
+				],
+				callback: async (event) => {
+					const result = await this.updateInputChannelByHardware(hwChannel, (channelConfig) => {
+						if (event.options.enableInputChange) {
+							channelConfig.video_input.value = event.options.inputType
+						}
+					})
 
-		// Helper: find input channel by hardware index (0 or 1)
-		const getInChannelByHw = async (hwTarget) => {
-			const listResult = await self.connection.sendRequest('/in_channels')
-			const inChannels = listResult.response?.in_channels
-			if (!inChannels || inChannels.length === 0) {
-				self.log('error', 'No input channels available')
-				return { id: null, config: null }
-			}
-			for (const ch of inChannels) {
-				const id = ch.in_channel_id
-				const detail = await self.connection.sendRequest(`/in_channels/${id}`)
-				const hw = detail.response?.input_type?.hardware?.hw_channel
-				if (hw === hwTarget) {
-					return { id, config: detail.response }
-				}
-			}
-			return { id: null, config: null }
-		}
+					if (result.status !== 'success') {
+						this.log('error', `Failed to update Input ${hwChannel}: ${result.response}`)
+						return
+					}
 
-		// Define SetInputSource1 and ToggleInputSource1 for conditional registration
-		const SetInputSource1 = {
-			name: 'Set Input Source 1',
-			description: 'Set input type for Input 1',
-			options: [
-				{
-					type: 'checkbox',
-					label: 'Enable Input Type Change',
-					id: 'enableInputChange',
-					default: true,
+					this.log('info', `Input ${hwChannel} set to '${event.options.inputType}'`)
+					await refreshAfterAction()
 				},
-				{
-					type: 'dropdown',
-					label: 'Input Type',
-					id: 'inputType',
-					default: 'input_sdi',
-					choices: [
-						{ id: 'input_sdi', label: 'SDI' },
-						{ id: 'input_hdmi', label: 'HDMI' },
-						{ id: 'input_tpg', label: 'TPG' },
-					],
-				}
-			],
-			callback: async (event) => {
-				const inputType = event.options.inputType
-				try {
-					const { id: inChannelId, config: channelConfig } = await getInChannelByHw(1)
-					if (!inChannelId || !channelConfig) {
-						self.log('error', 'Matching input channel (hw=1) not found')
-						return
-					}
-					if (event.options.enableInputChange) {
-						channelConfig.video_input.value = inputType
-					}
-					
-					const updateResult = await self.connection.sendCustomRequest(`/in_channels/${inChannelId}`, '', channelConfig, 'PUT')
-					if (updateResult.status !== 'success') {
-						self.log('error', `Failed to update Input 1: ${updateResult.response}`)
-					} else {
-						self.log('info', `Input 1 set to '${channelConfig.video_input.value}'`)
-					}
-				} catch (err) {
-					self.log('error', `SetInputSource1 error: ${err.message}`)
-				}
-				if (typeof self.pollNow === 'function') {
-					await self.pollNow()
-				}
-			}
-		}
-		const ToggleInputSource1 = {
-			name: 'Toggle Input Source 1',
-			description: 'Toggle input type for Input 1',
-			options: [],
-			callback: async (event) => {
-				try {
-					const { id: inChannelId, config: channelConfig } = await getInChannelByHw(1)
-					if (!inChannelId || !channelConfig) {
-						self.log('error', 'Matching input channel (hw=1) not found')
-						return
-					}
-					const validInputs = ['input_sdi', 'input_hdmi', 'input_tpg']
-					const cur_vid_input = channelConfig.video_input.value
-					const currentIndex = validInputs.indexOf(cur_vid_input)
-					let nextIndex = (currentIndex + 1) % validInputs.length
-					if (currentIndex === -1) nextIndex = 0
-					let newInputType = validInputs[nextIndex]
-					if (newInputType === cur_vid_input) {
-						nextIndex = (nextIndex + 1) % validInputs.length
-						newInputType = validInputs[nextIndex]
-					}
-					channelConfig.video_input.value = newInputType
-					const updateResult = await self.connection.sendCustomRequest(`/in_channels/${inChannelId}`, '', channelConfig, 'PUT')
-					if (updateResult.status !== 'success') {
-						self.log('error', `Failed to update Input 1: ${updateResult.response}`)
-					} else {
-						self.log('info', `Input 1 set to '${newInputType}'`)
-						self.STATE.in_channel_1_video_input = newInputType === 'input_sdi' ? 'SDI' : newInputType === 'input_tpg' ? 'TPG' : newInputType === 'input_hdmi' ? 'HDMI' : newInputType
-						self.checkVariables && self.checkVariables()
-					}
-				} catch (err) {
-					self.log('error', `ToggleInputSource1 error: ${err.message}`)
-				}
-				if (typeof self.pollNow === 'function') {
-					await self.pollNow()
-				}
 			}
 		}
 
-		// Prepare actions object to register conditionally
-		const actionsToRegister = {
+		const createToggleInputAction = (hwChannel) => {
+			const choices = this.getInputTypeChoices(hwChannel).map((choice) => choice.id)
+			return {
+				name: `Toggle Input Source ${hwChannel}`,
+				description: `Cycle input type for hardware input ${hwChannel}`,
+				options: [],
+				callback: async () => {
+					const result = await this.updateInputChannelByHardware(hwChannel, (channelConfig) => {
+						const currentValue = channelConfig?.video_input?.value
+						const currentIndex = choices.indexOf(currentValue)
+						const nextIndex = currentIndex >= 0 ? (currentIndex + 1) % choices.length : 0
+						channelConfig.video_input.value = choices[nextIndex]
+					})
+
+					if (result.status !== 'success') {
+						this.log('error', `Failed to toggle Input ${hwChannel}: ${result.response}`)
+						return
+					}
+
+					this.log('info', `Input ${hwChannel} toggled successfully`)
+					await refreshAfterAction()
+				},
+			}
+		}
+
+		const createSetStreamsAction = (mode) => ({
+			name:
+				mode === 'toggle'
+					? 'Toggle All Streams'
+					: mode === 'single'
+					? 'Start Streaming'
+					: mode === 'startSpecific'
+					? 'Start Specific Output'
+					: mode === 'stopSpecific'
+					? 'Stop Specific Output'
+					: 'Enable/Disable All Streams',
+			description:
+				mode === 'toggle'
+					? 'Toggle enabled/disabled state for all output streams'
+					: mode === 'single'
+					? 'Enable or disable a selected output stream'
+					: mode === 'startSpecific'
+					? 'Enable a selected output stream'
+					: mode === 'stopSpecific'
+					? 'Disable a selected output stream'
+					: 'Set all output streams to enabled or disabled',
+			options:
+				mode === 'single' || mode === 'startSpecific' || mode === 'stopSpecific'
+					? [
+							createDropdownOption(
+								'streamId',
+								'Select Stream ID',
+								streamChoices[0]?.id || '',
+								streamChoices,
+								'Choose a stream ID to start or stop.'
+							),
+							...(mode === 'single'
+								? [
+										createBooleanOption(
+											'enableStream',
+											'Enable Stream',
+											true,
+											'Check to enable the stream; uncheck to disable it.'
+										),
+								  ]
+								: []),
+					  ]
+					: mode === 'all'
+					? [createBooleanOption('enableAll', 'Enable All Outputs', true, 'Enable or disable all output streams')]
+					: [],
+			callback: async (event) => {
+				const targetIds =
+					mode === 'single' || mode === 'startSpecific' || mode === 'stopSpecific'
+						? [event.options.streamId]
+						: streamChoices.map((stream) => stream.id)
+
+				for (const streamId of targetIds) {
+					if (!streamId) continue
+
+					const result = await this.updateOutStream(streamId, (outputDetail) => {
+						if (outputDetail.output_type?.value === 'thumbnail' || outputDetail.name?.includes('sKiP')) {
+							outputDetail.__skip = true
+							return
+						}
+
+						if (mode === 'toggle') {
+							outputDetail.enable = !Boolean(outputDetail.enable)
+						} else if (mode === 'single') {
+							outputDetail.enable = event.options.enableStream === true
+						} else if (mode === 'startSpecific') {
+							outputDetail.enable = true
+						} else if (mode === 'stopSpecific') {
+							outputDetail.enable = false
+						} else {
+							outputDetail.enable = event.options.enableAll === true
+						}
+					})
+
+					if (result.status !== 'success') {
+						this.log('error', `Failed to update stream ${streamId}: ${result.response}`)
+					}
+				}
+
+				await refreshAfterAction()
+			},
+		})
+
+		const adjustVideoEncoderBitrate = async (event) => {
+			const encoderId = event.options.encoderId
+			const direction = event.options.direction
+			const stepKbps = Math.max(1, parseInt(event.options.stepKbps, 10) || 1000)
+
+			const result = await this.updateVideoEncoder(encoderId, (encoderConfig) => {
+				const configuredBitrate =
+					typeof encoderConfig?.bitrate?.value === 'number'
+						? encoderConfig.bitrate.value
+						: typeof encoderConfig?.bitrate === 'number'
+						? encoderConfig.bitrate
+						: typeof encoderConfig?.current_bitrate === 'number'
+						? encoderConfig.current_bitrate
+						: null
+
+				if (configuredBitrate === null) {
+					encoderConfig.__skip = true
+					encoderConfig.__skipReason = 'Encoder configuration does not contain a writable bitrate field'
+					return
+				}
+
+				const nextBitrate =
+					direction === 'decrease' ? Math.max(1, configuredBitrate - stepKbps) : configuredBitrate + stepKbps
+
+				if (typeof encoderConfig.bitrate === 'object' && encoderConfig.bitrate !== null) {
+					encoderConfig.bitrate.value = nextBitrate
+				} else {
+					encoderConfig.bitrate = nextBitrate
+				}
+			})
+
+			if (result.status !== 'success') {
+				this.log('error', `Failed to adjust video encoder bitrate for encoder ${encoderId}: ${result.response}`)
+				return
+			}
+
+			this.log('info', `Adjusted video encoder ${encoderId} bitrate ${direction} by ${stepKbps} kbps`)
+			await refreshAfterAction()
+		}
+
+		const setVideoEncoderBitrate = async (event) => {
+			const encoderId = event.options.encoderId
+			const bitrateKbps = Math.max(1, parseInt(event.options.bitrateKbps, 10) || 1000)
+
+			const result = await this.updateVideoEncoder(encoderId, (encoderConfig) => {
+				if (typeof encoderConfig.bitrate === 'object' && encoderConfig.bitrate !== null) {
+					encoderConfig.bitrate.value = bitrateKbps
+				} else if (typeof encoderConfig.bitrate === 'number') {
+					encoderConfig.bitrate = bitrateKbps
+				} else {
+					encoderConfig.__skip = true
+					encoderConfig.__skipReason = 'Video encoder configuration does not contain a writable bitrate field'
+				}
+			})
+
+			if (result.status !== 'success') {
+				this.log('error', `Failed to set video encoder bitrate for encoder ${encoderId}: ${result.response}`)
+				return
+			}
+
+			this.log('info', `Set video encoder ${encoderId} bitrate to ${bitrateKbps} kbps`)
+			await refreshAfterAction()
+		}
+
+		const setVideoEncoderField = async (encoderId, mutator, successLabel) => {
+			const result = await this.updateVideoEncoder(encoderId, mutator)
+			if (result.status !== 'success') {
+				this.log('error', `Failed to update video encoder ${encoderId}: ${result.response}`)
+				return
+			}
+
+			this.log('info', successLabel)
+			await refreshAfterAction()
+		}
+
+		const adjustAudioEncoderBitrate = async (event) => {
+			const encoderId = event.options.encoderId
+			const direction = event.options.direction
+			const stepKbps = Math.max(1, parseInt(event.options.stepKbps, 10) || 64)
+
+			const result = await this.updateAudioEncoder(encoderId, (encoderConfig) => {
+				const configuredBitrate =
+					typeof encoderConfig?.bitrate?.value === 'number'
+						? encoderConfig.bitrate.value
+						: typeof encoderConfig?.bitrate === 'number'
+						? encoderConfig.bitrate
+						: null
+
+				if (configuredBitrate === null) {
+					encoderConfig.__skip = true
+					encoderConfig.__skipReason = 'Audio encoder configuration does not contain a writable bitrate field'
+					return
+				}
+
+				const nextBitrate =
+					direction === 'decrease' ? Math.max(1, configuredBitrate - stepKbps) : configuredBitrate + stepKbps
+
+				if (typeof encoderConfig.bitrate === 'object' && encoderConfig.bitrate !== null) {
+					encoderConfig.bitrate.value = nextBitrate
+				} else {
+					encoderConfig.bitrate = nextBitrate
+				}
+			})
+
+			if (result.status !== 'success') {
+				this.log('error', `Failed to adjust audio encoder bitrate for encoder ${encoderId}: ${result.response}`)
+				return
+			}
+
+			this.log('info', `Adjusted audio encoder ${encoderId} bitrate ${direction} by ${stepKbps} kbps`)
+			await refreshAfterAction()
+		}
+
+		const setAudioEncoderBitrate = async (event) => {
+			const encoderId = event.options.encoderId
+			const bitrateKbps = Math.max(1, parseInt(event.options.bitrateKbps, 10) || 128)
+
+			const result = await this.updateAudioEncoder(encoderId, (encoderConfig) => {
+				if (typeof encoderConfig.bitrate === 'object' && encoderConfig.bitrate !== null) {
+					encoderConfig.bitrate.value = bitrateKbps
+				} else if (typeof encoderConfig.bitrate === 'number') {
+					encoderConfig.bitrate = bitrateKbps
+				} else {
+					encoderConfig.__skip = true
+					encoderConfig.__skipReason = 'Audio encoder configuration does not contain a writable bitrate field'
+				}
+			})
+
+			if (result.status !== 'success') {
+				this.log('error', `Failed to set audio encoder bitrate for encoder ${encoderId}: ${result.response}`)
+				return
+			}
+
+			this.log('info', `Set audio encoder ${encoderId} bitrate to ${bitrateKbps} kbps`)
+			await refreshAfterAction()
+		}
+
+		const setAudioEncoderField = async (encoderId, mutator, successLabel) => {
+			const result = await this.updateAudioEncoder(encoderId, mutator)
+			if (result.status !== 'success') {
+				this.log('error', `Failed to update audio encoder ${encoderId}: ${result.response}`)
+				return
+			}
+
+			this.log('info', successLabel)
+			await refreshAfterAction()
+		}
+
+		const applyDecodedScte35Descriptor = (descriptorHex) => {
+			const decoded = decodeSegmentationDescriptorHex(descriptorHex)
+			Object.assign(this.STATE, {
+				scte35_last_command: describeSegmentationType(decoded.segmentationTypeId),
+				scte35_last_command_detail: decoded.segmentationEventIdHex,
+				scte35_decoded_raw: JSON.stringify(decoded),
+				scte35_identifier: decoded.identifier,
+				scte35_segmentation_event_id_hex: decoded.segmentationEventIdHex,
+				scte35_segmentation_type_id: `${decoded.segmentationTypeId} (${describeSegmentationType(
+					decoded.segmentationTypeId
+				)})`,
+				scte35_duration_seconds:
+					decoded.durationSeconds === null || decoded.durationSeconds === undefined
+						? ''
+						: String(decoded.durationSeconds),
+				scte35_upid_type: decoded.segmentationUpidType,
+				scte35_upid_hex: decoded.segmentationUpidHex,
+				scte35_segment_num: String(decoded.segmentNum),
+				scte35_segments_expected: String(decoded.segmentsExpected),
+				scte35_delivery_not_restricted: String(decoded.deliveryNotRestricted),
+				scte35_web_delivery_allowed: String(decoded.webDeliveryAllowed),
+				scte35_no_regional_blackout: String(decoded.noRegionalBlackout),
+				scte35_archive_allowed: String(decoded.archiveAllowed),
+				scte35_device_restrictions: String(decoded.deviceRestrictions),
+			})
+			this.checkVariables()
+			this.checkFeedbacks()
+			return decoded
+		}
+
+		const applyLastScte35CommandState = (command, detail = '') => {
+			Object.assign(this.STATE, {
+				scte35_last_command: String(command || ''),
+				scte35_last_command_detail: String(detail || ''),
+			})
+			this.checkVariables()
+			this.checkFeedbacks()
+		}
+
+		const decodeScte35Descriptor = async (event) => {
+			try {
+				const decoded = applyDecodedScte35Descriptor(event.options.descriptorHex)
+				this.log('info', `Decoded SCTE35 descriptor: ${JSON.stringify(decoded)}`)
+			} catch (error) {
+				this.log('error', `Failed to decode SCTE35 descriptor: ${error.message}`)
+			}
+		}
+
+		const actions = {
 			PollNow: {
 				name: 'Poll now',
 				description: 'Force one polling tick immediately',
 				options: [],
 				callback: async () => {
-					if (typeof self.pollNow === 'function') {
-						await self.pollNow()
-						self.log('info', 'Poll tick executed')
-					} else {
-						self.log('error', 'pollNow() not available')
-					}
+					await refreshAfterAction()
+					this.log('info', 'Poll tick executed')
 				},
 			},
-			StartStream: {
-				name: 'Start Streaming',
-				description: 'Start Streaming',
-				options: [
-					{
-						type: 'dropdown',
-						label: 'Select Stream ID',
-						id: 'streamId',
-						default: choicesList[0]?.id || '',
-						choices: choicesList,
-						allowCustom: false,
-						tooltip: 'Choose a stream ID to start.'
-					},
-					{
-						type: 'checkbox',
-						label: 'Enable Stream',
-						id: 'enableStream',
-						default: true,
-						tooltip: 'Check to enable the stream; uncheck to disable it.'
-					}
-				],
-				callback: async (event) => {
-					const streamId = event.options.streamId
-					const enableStream = event.options.enableStream === true
-					if (!streamId || streamId === 'NA') {
-						self.log('warn', 'No valid stream ID provided.')
+			ResetDevice: {
+				name: 'Device Reset',
+				description: 'Reboot the device through /cgi-bin/reboot.cgi',
+				options: [],
+				callback: async () => {
+					const result = await this.connection.getCgi('/reboot.cgi')
+					if (result.status !== 'success') {
+						this.log('error', `Failed to reboot device: ${result.response}`)
 						return
 					}
-					self.log('info', 'sending Start to Stream: ' + streamId)
-					//Get Output Detail
-					try {
-						const detResponse = await self.connection.sendRequest(`/out_streams/${streamId}`)
-						//self.log('info', 'Stream details1: ' + JSON.stringify(detResponse))
-						const outputDetail = detResponse.response;
-						if (outputDetail.enable === enableStream) {
-							self.log('info', `Stream ${streamId} is already ${enableStream ? 'enabled' : 'disabled'}. Skipping update.`)
-							return
-						}
-						// Enable/Disable Selected Output
-						outputDetail.enable = enableStream
-						//Send Put Request to update output channel to be enabled/disabled
-						const updateResult = await self.connection.sendCustomRequest(`/out_streams/${streamId}`, '', outputDetail, 'PUT');
-						self.log('debug', 'action call: Output update result: ' + JSON.stringify(updateResult));
-						if (updateResult.status !== 'success') {
-							self.log('error', `Failed to enable output ${streamId}: ` + updateResult.response);
-						} else {
-							self.log('info', `Output ${streamId} enabled`);
-						}
-					} catch (err) {
-						self.log('error', 'Failed to fetch stream details: ' + err.message)
-					}
-					if (typeof self.pollNow === 'function') {
-						await self.pollNow()
-					}
-				}
+
+					this.updateStatus(InstanceStatus.Connecting, 'Device reboot requested')
+					this.log('info', 'Device reboot requested')
+				},
 			},
-			SetAllOutputs: {
-				name: 'Enable/Disable All Streams',
-				description: 'Set all output streams to enabled or disabled',
+			DecodeScte35Descriptor: {
+				name: 'Decode SCTE35 Descriptor',
+				description: 'Decode a SCTE35 segmentation descriptor hex blob into Companion variables',
 				options: [
 					{
-						type: 'checkbox',
-						label: 'Enable All Outputs',
-						id: 'enableAll',
-						default: true,
-						tooltip: 'Enable or disable all output streams'
-					}
+						type: 'textinput',
+						label: 'Descriptor Hex',
+						id: 'descriptorHex',
+						default: '021c435545494800008e7fcf00005265c008080000000000000000340200',
+						useVariables: true,
+					},
+				],
+				callback: decodeScte35Descriptor,
+			},
+			StartStream: createSetStreamsAction('single'),
+			StartSpecificOutput: createSetStreamsAction('startSpecific'),
+			StopSpecificOutput: createSetStreamsAction('stopSpecific'),
+			SetAllOutputs: createSetStreamsAction('all'),
+			ToggleAllOutputs: createSetStreamsAction('toggle'),
+			AdjustVideoEncoderBitrate: {
+				name: 'Adjust Video Encoder Bitrate',
+				description: 'Increase or decrease a video encoder bitrate by a fixed amount in kbps',
+				options: [
+					createDropdownOption(
+						'encoderId',
+						'Video Encoder',
+						videoEncoderChoices[0]?.id || '',
+						videoEncoderChoices,
+						'Choose which video encoder to adjust.'
+					),
+					createDropdownOption('direction', 'Direction', 'increase', [
+						{ id: 'increase', label: 'Increase' },
+						{ id: 'decrease', label: 'Decrease' },
+					]),
+					{
+						type: 'textinput',
+						label: 'Step Amount (kbps)',
+						id: 'stepKbps',
+						default: '1000',
+						useVariables: true,
+						regex: '\\d+',
+					},
+				],
+				callback: adjustVideoEncoderBitrate,
+			},
+			SetVideoEncoderBitrate: {
+				name: 'Set Video Encoder Bitrate',
+				description: 'Set a video encoder bitrate in kbps',
+				options: [
+					createDropdownOption(
+						'encoderId',
+						'Video Encoder',
+						videoEncoderChoices[0]?.id || '',
+						videoEncoderChoices,
+						'Choose which video encoder to adjust.'
+					),
+					{
+						type: 'textinput',
+						label: 'Bitrate (kbps)',
+						id: 'bitrateKbps',
+						default: '8000',
+						useVariables: true,
+						regex: '\\d+',
+					},
+				],
+				callback: setVideoEncoderBitrate,
+			},
+			SetVideoEncoderMode: {
+				name: 'Set Video Encoder Mode',
+				description: 'Set the video encoder bitrate mode',
+				options: [
+					createDropdownOption('encoderId', 'Video Encoder', videoEncoderChoices[0]?.id || '', videoEncoderChoices),
+					createDropdownOption('mode', 'Encoding Mode', 'variable', [
+						{ id: 'constant', label: 'Constant' },
+						{ id: 'variable', label: 'Variable' },
+						{ id: 'constant_strict', label: 'Constant Strict' },
+					]),
 				],
 				callback: async (event) => {
-					const enableAll = event.options.enableAll === true
-					self.log('info', `Setting all streams to ${enableAll ? 'enabled' : 'disabled'}`)
-
-					for (const stream of choicesList) {
-						try {
-							const streamId = stream.id
-							const detResponse = await self.connection.sendRequest(`/out_streams/${streamId}`)
-							const outputDetail = detResponse.response
-
-							// Skip streams of type 'thumbnail' or with name containing "sKiP" (exact case)
-							if (
-								outputDetail.output_type?.value === 'thumbnail' ||
-								(outputDetail.name?.includes('sKiP'))
-							) {
-								self.log('info', `Skipping stream ${streamId} (type: ${outputDetail.output_type?.value}, name: "${outputDetail.name}")`)
-								continue
+					await setVideoEncoderField(
+						event.options.encoderId,
+						(encoderConfig) => {
+							if (!encoderConfig.bitrate_mode || typeof encoderConfig.bitrate_mode !== 'object') {
+								encoderConfig.__skip = true
+								encoderConfig.__skipReason = 'Video encoder does not expose bitrate_mode'
+								return
 							}
 
-							if (outputDetail.enable === enableAll) {
-								self.log('info', `Stream ${streamId} already ${enableAll ? 'enabled' : 'disabled'}, skipping.`)
-								continue
-							}
-
-							outputDetail.enable = enableAll
-							const updateResult = await self.connection.sendCustomRequest(`/out_streams/${streamId}`, '', outputDetail, 'PUT')
-							if (updateResult.status !== 'success') {
-								self.log('error', `Failed to update stream ${streamId}: ${updateResult.response}`)
-							} else {
-								self.log('info', `Stream ${streamId} successfully ${enableAll ? 'enabled' : 'disabled'}`)
-							}
-						} catch (err) {
-							self.log('error', `Failed to update stream: ${err.message}`)
-						}
-					}
-					if (typeof self.pollNow === 'function') {
-						await self.pollNow()
-					}
-				}
+							encoderConfig.bitrate_mode.value = event.options.mode
+						},
+						`Set video encoder ${event.options.encoderId} bitrate mode to ${event.options.mode}`
+					)
+				},
 			},
-			ToggleAllOutputs: {
-				name: 'Toggle All Streams',
-				description: 'Toggle enabled/disabled state for all output streams',
-				options: [],
+			SetVideoEncoderLatency: {
+				name: 'Set Video Encoder Quality Latency',
+				description: 'Set the video encoder latency mode',
+				options: [
+					createDropdownOption('encoderId', 'Video Encoder', videoEncoderChoices[0]?.id || '', videoEncoderChoices),
+					createDropdownOption('latency', 'Quality Latency', 'LOWEST', [
+						{ id: 'HIGH', label: 'High Quality' },
+						{ id: 'NORMAL', label: 'Normal' },
+						{ id: 'LOW', label: 'Low Latency' },
+						{ id: 'LOWEST', label: 'Lowest Latency' },
+					]),
+				],
 				callback: async (event) => {
-					self.log('info', 'Toggling all streams\' enabled/disabled state')
-
-					for (const stream of choicesList) {
-						try {
-							const streamId = stream.id
-							const detResponse = await self.connection.sendRequest(`/out_streams/${streamId}`)
-							const outputDetail = detResponse.response
-
-							// Skip streams of type 'thumbnail' or with name containing "sKiP" (exact case)
-							if (
-								outputDetail.output_type?.value === 'thumbnail' ||
-								(outputDetail.name?.includes('sKiP'))
-							) {
-								self.log('info', `Skipping stream ${streamId} (type: ${outputDetail.output_type?.value}, name: "${outputDetail.name}")`)
-								continue
+					await setVideoEncoderField(
+						event.options.encoderId,
+						(encoderConfig) => {
+							if (!encoderConfig.latency_mode || typeof encoderConfig.latency_mode !== 'object') {
+								encoderConfig.__skip = true
+								encoderConfig.__skipReason = 'Video encoder does not expose latency_mode'
+								return
 							}
 
-							const newState = !Boolean(outputDetail.enable)
-							outputDetail.enable = newState
-
-							const updateResult = await self.connection.sendCustomRequest(`/out_streams/${streamId}`, '', outputDetail, 'PUT')
-							if (updateResult.status !== 'success') {
-								self.log('error', `Failed to toggle stream ${streamId}: ${updateResult.response}`)
-							} else {
-								self.log('info', `Stream ${streamId} toggled to ${newState ? 'enabled' : 'disabled'}`)
-							}
-						} catch (err) {
-							self.log('error', `Failed to toggle stream: ${err.message}`)
-						}
-					}
-
-					if (typeof self.pollNow === 'function') {
-						await self.pollNow()
-					}
-				}
+							encoderConfig.latency_mode.value = event.options.latency
+						},
+						`Set video encoder ${event.options.encoderId} latency mode to ${event.options.latency}`
+					)
+				},
 			},
-			ToggleInputSource0: {
-				name: 'Toggle Input Source 0',
-				description: 'Toggle input type for Input 0',
-				options: [],
+			SetVideoEncoderKeyframeInterval: {
+				name: 'Set Video Encoder Keyframe Interval',
+				description: 'Set the keyframe interval in seconds or frames',
+				options: [
+					createDropdownOption('encoderId', 'Video Encoder', videoEncoderChoices[0]?.id || '', videoEncoderChoices),
+					createDropdownOption('unit', 'Interval Unit', 'seconds', [
+						{ id: 'seconds', label: 'Seconds' },
+						{ id: 'frames', label: 'Frames' },
+					]),
+					{
+						type: 'textinput',
+						label: 'Interval Value',
+						id: 'intervalValue',
+						default: '2',
+						useVariables: true,
+						regex: '\\d+(\\.\\d+)?',
+					},
+				],
 				callback: async (event) => {
-					try {
-						const { id: inChannelId, config: channelConfig } = await getInChannelByHw(0)
-						if (!inChannelId || !channelConfig) {
-							self.log('error', 'Matching input channel (hw=0) not found')
-							return
-						}
-						let validInputs = []
-						if (self.config.model === 'V1') validInputs = ['input_sdi', 'input_tpg']
-						if (self.config.model === 'V0') validInputs = ['input_sdi', 'input_hdmi']
-						const cur_vid_input = channelConfig.video_input.value
-						const currentIndex = validInputs.indexOf(cur_vid_input)
-						let nextIndex = (currentIndex + 1) % validInputs.length
-						if (currentIndex === -1) nextIndex = 0
-						let newInputType = validInputs[nextIndex]
-						if (newInputType === cur_vid_input) {
-							nextIndex = (nextIndex + 1) % validInputs.length
-							newInputType = validInputs[nextIndex]
-						}
-						channelConfig.video_input.value = newInputType
-						const updateResult = await self.connection.sendCustomRequest(`/in_channels/${inChannelId}`, '', channelConfig, 'PUT')
-						if (updateResult.status !== 'success') {
-							self.log('error', `Failed to update Input 0: ${updateResult.response}`)
-						} else {
-							self.log('info', `Input 0 set to '${newInputType}'`)
-							self.STATE.in_channel_0_video_input = newInputType === 'input_sdi' ? 'SDI' : newInputType === 'input_tpg' ? 'TPG' : newInputType === 'input_hdmi' ? 'HDMI' : newInputType
-							self.checkVariables && self.checkVariables()
-						}
-					} catch (err) {
-						self.log('error', `ToggleInputSource0 error: ${err.message}`)
+					const intervalValue = Number(event.options.intervalValue)
+					if (!Number.isFinite(intervalValue) || intervalValue <= 0) {
+						this.log('error', 'Keyframe interval must be a positive number')
+						return
 					}
-					if (typeof self.pollNow === 'function') {
-						await self.pollNow()
-					}
-				}
+
+					await setVideoEncoderField(
+						event.options.encoderId,
+						(encoderConfig) => {
+							if (!encoderConfig.keyframe_interval || typeof encoderConfig.keyframe_interval !== 'object') {
+								encoderConfig.__skip = true
+								encoderConfig.__skipReason = 'Video encoder does not expose keyframe_interval'
+								return
+							}
+
+							if (event.options.unit === 'frames') {
+								encoderConfig.keyframe_interval.unit = 'FRAMES'
+								encoderConfig.keyframe_interval.interval = Math.round(intervalValue)
+							} else {
+								encoderConfig.keyframe_interval.unit = 'MILLISECONDS'
+								encoderConfig.keyframe_interval.interval = Math.round(intervalValue * 1000)
+							}
+						},
+						`Set video encoder ${event.options.encoderId} keyframe interval to ${event.options.intervalValue} ${event.options.unit}`
+					)
+				},
 			},
-	
-			// SetInputSource0 will be split and conditionally registered below
+			AdjustAudioEncoderBitrate: {
+				name: 'Adjust Audio Encoder Bitrate',
+				description: 'Increase or decrease an audio encoder bitrate by a fixed amount in kbps',
+				options: [
+					createDropdownOption('encoderId', 'Audio Encoder', audioEncoderChoices[0]?.id || '', audioEncoderChoices),
+					createDropdownOption('direction', 'Direction', 'increase', [
+						{ id: 'increase', label: 'Increase' },
+						{ id: 'decrease', label: 'Decrease' },
+					]),
+					{
+						type: 'textinput',
+						label: 'Step Amount (kbps)',
+						id: 'stepKbps',
+						default: '64',
+						useVariables: true,
+						regex: '\\d+',
+					},
+				],
+				callback: adjustAudioEncoderBitrate,
+			},
+			SetAudioEncoderBitrate: {
+				name: 'Set Audio Encoder Bitrate',
+				description: 'Set an audio encoder bitrate in kbps',
+				options: [
+					createDropdownOption('encoderId', 'Audio Encoder', audioEncoderChoices[0]?.id || '', audioEncoderChoices),
+					{
+						type: 'textinput',
+						label: 'Bitrate (kbps)',
+						id: 'bitrateKbps',
+						default: '128',
+						useVariables: true,
+						regex: '\\d+',
+					},
+				],
+				callback: setAudioEncoderBitrate,
+			},
+			SetAudioEncoderMode: {
+				name: 'Set Audio Encoder Mode',
+				description: 'Set the audio encoder bitrate mode',
+				options: [
+					createDropdownOption('encoderId', 'Audio Encoder', audioEncoderChoices[0]?.id || '', audioEncoderChoices),
+					createDropdownOption('mode', 'Encoding Mode', 'variable', [
+						{ id: 'constant', label: 'Constant' },
+						{ id: 'variable', label: 'Variable' },
+					]),
+				],
+				callback: async (event) => {
+					await setAudioEncoderField(
+						event.options.encoderId,
+						(encoderConfig) => {
+							if (!encoderConfig.bitrate_mode || typeof encoderConfig.bitrate_mode !== 'object') {
+								encoderConfig.__skip = true
+								encoderConfig.__skipReason = 'Audio encoder does not expose bitrate_mode'
+								return
+							}
+
+							encoderConfig.bitrate_mode.value = event.options.mode
+						},
+						`Set audio encoder ${event.options.encoderId} bitrate mode to ${event.options.mode}`
+					)
+				},
+			},
 			SCTE35Splice: {
 				name: 'SCTE 35 Action',
-				description: 'Trigger SCTE35 Splice Insert on selected input',
+				description: 'Trigger SCTE35 splice insert on selected input',
 				options: [
+					createDropdownOption('scte35_type', 'SCTE35 Command Type', 'Splice Insert', [
+						{ id: 'Splice Insert', label: 'Splice Insert' },
+						{
+							id: 'Provider Placement Opportunity Start',
+							label: 'Provider Placement Opportunity Start',
+						},
+						{
+							id: 'Provider Placement Opportunity End',
+							label: 'Provider Placement Opportunity End',
+						},
+						{ id: 'Cancel', label: 'Cancel' },
+					]),
 					{
-						type: 'dropdown',
-						label: 'SCTE35 Command Type',
-						id: 'scte35_type',
-						default: 'Splice Insert',
-						choices: [
-							{ id: 'Splice Insert', label: 'Splice Insert' },
-							{ id: 'Time Signal Start', label: 'Time Signal Start' },
-							{ id: 'Time Signal End', label: 'Time Signal End' },
-							{ id: 'Cancel', label: 'Cancel' }
-						],
+						type: 'checkbox',
+						label: 'Build Time Signal Descriptor in Companion',
+						id: 'buildTimeSignalDescriptor',
+						default: true,
 					},
 					{
 						type: 'textinput',
-						label: 'Time Signal Start Entry',
+						label: 'Provider Placement Opportunity Start Entry (raw hex)',
 						id: 'time_signal_start_entry',
 						default: '021c435545494800008e7fcf00005265c008080000000000000000340200',
 						useVariables: false,
+						isVisible: (options) => options.buildTimeSignalDescriptor !== true,
 					},
 					{
 						type: 'textinput',
-						label: 'Time Signal End Entry',
+						label: 'Provider Placement Opportunity End Entry (raw hex)',
 						id: 'time_signal_end_entry',
 						default: '0217435545494800008E7F9F08080000000000000000350200',
 						useVariables: false,
+						isVisible: (options) => options.buildTimeSignalDescriptor !== true,
+					},
+					{
+						type: 'textinput',
+						label: 'Segmentation Event ID (hex)',
+						id: 'segmentation_event_id_hex',
+						default: '4800008E',
+						useVariables: true,
+						isVisible: (options) =>
+							options.buildTimeSignalDescriptor === true &&
+							(options.scte35_type === 'Provider Placement Opportunity Start' ||
+								options.scte35_type === 'Provider Placement Opportunity End'),
+					},
+					{
+						type: 'dropdown',
+						label: 'Segmentation Duration Mode',
+						id: 'segmentation_duration_mode',
+						default: 'auto',
+						choices: [
+							{ id: 'auto', label: 'Auto (Start=On, End=Off)' },
+							{ id: 'include', label: 'Include Duration' },
+							{ id: 'exclude', label: 'Exclude Duration' },
+						],
+						isVisible: (options) =>
+							options.buildTimeSignalDescriptor === true &&
+							(options.scte35_type === 'Provider Placement Opportunity Start' ||
+								options.scte35_type === 'Provider Placement Opportunity End'),
+					},
+					{
+						type: 'textinput',
+						label: 'Segmentation Duration (seconds)',
+						id: 'segmentation_duration_seconds',
+						default: '60',
+						useVariables: true,
+						regex: '\\d+(\\.\\d+)?',
+						isVisible: (options) =>
+							options.buildTimeSignalDescriptor === true &&
+							options.segmentation_duration_mode !== 'exclude' &&
+							(options.scte35_type === 'Provider Placement Opportunity Start' ||
+								options.scte35_type === 'Provider Placement Opportunity End'),
+					},
+					{
+						type: 'checkbox',
+						label: 'Delivery Not Restricted',
+						id: 'delivery_not_restricted',
+						default: false,
+						isVisible: (options) =>
+							options.buildTimeSignalDescriptor === true &&
+							(options.scte35_type === 'Provider Placement Opportunity Start' ||
+								options.scte35_type === 'Provider Placement Opportunity End'),
+					},
+					{
+						type: 'checkbox',
+						label: 'Web Delivery Allowed',
+						id: 'web_delivery_allowed',
+						default: false,
+						isVisible: (options) =>
+							options.buildTimeSignalDescriptor === true &&
+							options.delivery_not_restricted !== true &&
+							(options.scte35_type === 'Provider Placement Opportunity Start' ||
+								options.scte35_type === 'Provider Placement Opportunity End'),
+					},
+					{
+						type: 'checkbox',
+						label: 'No Regional Blackout',
+						id: 'no_regional_blackout',
+						default: false,
+						isVisible: (options) =>
+							options.buildTimeSignalDescriptor === true &&
+							options.delivery_not_restricted !== true &&
+							(options.scte35_type === 'Provider Placement Opportunity Start' ||
+								options.scte35_type === 'Provider Placement Opportunity End'),
+					},
+					{
+						type: 'checkbox',
+						label: 'Archive Allowed',
+						id: 'archive_allowed',
+						default: true,
+						isVisible: (options) =>
+							options.buildTimeSignalDescriptor === true &&
+							options.delivery_not_restricted !== true &&
+							(options.scte35_type === 'Provider Placement Opportunity Start' ||
+								options.scte35_type === 'Provider Placement Opportunity End'),
+					},
+					{
+						type: 'dropdown',
+						label: 'Device Restrictions',
+						id: 'device_restrictions',
+						default: '3',
+						choices: [
+							{ id: '0', label: 'Restrict Group 0' },
+							{ id: '1', label: 'Restrict Group 1' },
+							{ id: '2', label: 'Restrict Group 2' },
+							{ id: '3', label: 'None / Unrestricted' },
+						],
+						isVisible: (options) =>
+							options.buildTimeSignalDescriptor === true &&
+							options.delivery_not_restricted !== true &&
+							(options.scte35_type === 'Provider Placement Opportunity Start' ||
+								options.scte35_type === 'Provider Placement Opportunity End'),
+					},
+					{
+						type: 'textinput',
+						label: 'Segmentation UPID Type (hex)',
+						id: 'segmentation_upid_type',
+						default: '08',
+						useVariables: true,
+						isVisible: (options) =>
+							options.buildTimeSignalDescriptor === true &&
+							(options.scte35_type === 'Provider Placement Opportunity Start' ||
+								options.scte35_type === 'Provider Placement Opportunity End'),
+					},
+					{
+						type: 'textinput',
+						label: 'Segmentation UPID (hex)',
+						id: 'segmentation_upid_hex',
+						default: '0000000000000000',
+						useVariables: true,
+						isVisible: (options) =>
+							options.buildTimeSignalDescriptor === true &&
+							(options.scte35_type === 'Provider Placement Opportunity Start' ||
+								options.scte35_type === 'Provider Placement Opportunity End'),
+					},
+					{
+						type: 'textinput',
+						label: 'Segmentation Type ID (hex, blank = default)',
+						id: 'segmentation_type_id_hex',
+						default: '',
+						useVariables: true,
+						isVisible: (options) =>
+							options.buildTimeSignalDescriptor === true &&
+							(options.scte35_type === 'Provider Placement Opportunity Start' ||
+								options.scte35_type === 'Provider Placement Opportunity End'),
+					},
+					{
+						type: 'textinput',
+						label: 'Segment Number',
+						id: 'segment_num',
+						default: '2',
+						useVariables: true,
+						regex: '\\d+',
+						isVisible: (options) =>
+							options.buildTimeSignalDescriptor === true &&
+							(options.scte35_type === 'Provider Placement Opportunity Start' ||
+								options.scte35_type === 'Provider Placement Opportunity End'),
+					},
+					{
+						type: 'textinput',
+						label: 'Segments Expected',
+						id: 'segments_expected',
+						default: '0',
+						useVariables: true,
+						regex: '\\d+',
+						isVisible: (options) =>
+							options.buildTimeSignalDescriptor === true &&
+							(options.scte35_type === 'Provider Placement Opportunity Start' ||
+								options.scte35_type === 'Provider Placement Opportunity End'),
 					},
 					{
 						type: 'textinput',
@@ -373,211 +836,148 @@ module.exports = {
 						useVariables: false,
 						regex: '\\d+',
 					},
-					{
-						type: 'dropdown',
-						label: 'Select Input Channel ID',
-						id: 'in_channel_id',
-						default: self.STATE.in_channel_ids?.[0] ? String(self.STATE.in_channel_ids[0]) : '',
-						choices: self.STATE.in_channel_ids?.map(id => ({ id: String(id), label: `Input ${id}` })) || [],
-					}
+					createDropdownOption('in_channel_id', 'Select Input Channel ID', inputChoices[0]?.id || '', inputChoices),
 				],
 				callback: async (event) => {
-					const startTime = Date.now()
-					const dur_val = parseInt(event.options.dur_val, 10)
-					const preroll_val = parseInt(event.options.preroll_val, 10)
-					const selected_in_channel_id = parseInt(event.options.in_channel_id, 10)
-					const scte35_type = event.options.scte35_type
-					const time_signal_start_entry = event.options.time_signal_start_entry
-					const time_signal_end_entry = event.options.time_signal_end_entry
+					const durVal = parseInt(event.options.dur_val, 10)
+					const prerollVal = parseInt(event.options.preroll_val, 10)
+					const selectedInputId = parseInt(event.options.in_channel_id, 10)
+
+					const buildDescriptor = () => {
+						if (event.options.buildTimeSignalDescriptor !== true) {
+							return event.options.scte35_type === 'Provider Placement Opportunity Start'
+								? event.options.time_signal_start_entry
+								: event.options.time_signal_end_entry
+						}
+
+						const isStart = event.options.scte35_type === 'Provider Placement Opportunity Start'
+						const durationMode = event.options.segmentation_duration_mode || 'auto'
+						const includeDuration = durationMode === 'include' ? true : durationMode === 'exclude' ? false : isStart
+						return buildSegmentationDescriptor({
+							segmentationEventIdHex: event.options.segmentation_event_id_hex,
+							includeDuration,
+							durationSeconds: event.options.segmentation_duration_seconds,
+							deliveryNotRestricted: event.options.delivery_not_restricted !== false,
+							webDeliveryAllowed: event.options.web_delivery_allowed === true,
+							noRegionalBlackout: event.options.no_regional_blackout === true,
+							archiveAllowed: event.options.archive_allowed !== false,
+							deviceRestrictions: event.options.device_restrictions,
+							segmentationUpidType: event.options.segmentation_upid_type,
+							segmentationUpidHex: event.options.segmentation_upid_hex,
+							segmentationTypeId: event.options.segmentation_type_id_hex || (isStart ? '34' : '35'),
+							segmentNum: event.options.segment_num,
+							segmentsExpected: event.options.segments_expected,
+						})
+					}
 
 					try {
-						const encList = await self.connection.sendRequest(`/encoders/data_encoders`)
-						const scte35_encoders = encList.response?.data_encoders?.filter(e => e.codec === 'scte35') || []
+						const encList = await this.connection.get('/encoders/data_encoders')
+						const scte35Encoders =
+							encList.response?.data_encoders?.filter((encoder) => encoder.codec === 'scte35') || []
 
-						let sel_SCTE35_id = null
-						for (const enc of scte35_encoders) {
-							const detail = await self.connection.sendRequest(`/encoders/data_encoders/${enc.data_encoder_id}`)
-							if (detail.response?.in_channel_id === selected_in_channel_id) {
-								sel_SCTE35_id = detail.response.data_encoder_id
+						let selectedEncoderId = null
+						for (const encoder of scte35Encoders) {
+							const detail = await this.connection.get(`/encoders/data_encoders/${encoder.data_encoder_id}`)
+							if (detail.response?.in_channel_id === selectedInputId) {
+								selectedEncoderId = detail.response.data_encoder_id
 								break
 							}
 						}
 
-						if (!sel_SCTE35_id) {
-							self.log('error', `No SCTE35 encoder found for input ${selected_in_channel_id}`)
+						if (!selectedEncoderId) {
+							this.log('error', `No SCTE35 encoder found for input ${selectedInputId}`)
 							return
 						}
 
-						let url = `/encoders/data_encoders/${sel_SCTE35_id}/splice_commands`
-						let cmd = ''
-						let body = null
-						let method = 'POST'
-
-						if (scte35_type === 'Splice Insert') {
-							body = {
-								"splice_command": {
-									"value": "splice_insert",
-									"splice_insert": {
-										"preroll_time_msec": preroll_val,
-										"duration_msec": dur_val * 1000
-									}
-								}
-							}
-						} else if (scte35_type === 'Time Signal Start') {
-							body = {
-								"splice_command": {
-									"value": "time_signal",
-									"time_signal": {
-										"preroll_time_msec": preroll_val,
-										"segmentation_descriptor": time_signal_start_entry
-									}
-								}
-							}
-						} else if (scte35_type === 'Time Signal End') {
-							body = {
-								"splice_command": {
-									"value": "time_signal",
-									"time_signal": {
-										"preroll_time_msec": preroll_val,
-										"segmentation_descriptor": time_signal_end_entry
-									}
-								}
-							}
-						} else if (scte35_type === 'Cancel') {
-							method = 'DELETE'
-							body = ''
-						}
-
-						const result = await self.connection.sendCustomRequest(url, cmd, body, method)
-						if (result.status === 'success') {
-							self.log('info', `SCTE35 ${scte35_type} command sent to encoder ${sel_SCTE35_id}`)
+						const endpoint = `/encoders/data_encoders/${selectedEncoderId}/splice_commands`
+						let result
+						let segmentationDescriptor = null
+						if (event.options.scte35_type === 'Cancel') {
+							result = await this.connection.delete(endpoint)
 						} else {
-							self.log('error', `Failed to send SCTE35 ${scte35_type} command: ${result.response}`)
+							segmentationDescriptor = buildDescriptor()
+							const body =
+								event.options.scte35_type === 'Splice Insert'
+									? {
+											splice_command: {
+												value: 'splice_insert',
+												splice_insert: {
+													preroll_time_msec: prerollVal,
+													duration_msec: durVal * 1000,
+												},
+											},
+									  }
+									: {
+											splice_command: {
+												value: 'time_signal',
+												time_signal: {
+													preroll_time_msec: prerollVal,
+													segmentation_descriptor: segmentationDescriptor,
+												},
+											},
+									  }
+
+							this.log(
+								'info',
+								`Built SCTE35 ${event.options.scte35_type} descriptor: ${
+									event.options.scte35_type === 'Splice Insert' ? '' : segmentationDescriptor
+								}`.trim()
+							)
+							result = await this.connection.post(endpoint, body)
 						}
-					} catch (err) {
-						self.log('error', `SCTE35Splice error: ${err.message}`)
-					}
 
-					const endTime = Date.now()
-					self.log('info', `SCTE 35 Action duration: ${endTime - startTime} ms`)
-					if (typeof self.pollNow === 'function') {
-						await self.pollNow()
+						if (result.status !== 'success') {
+							this.log('error', `Failed to send SCTE35 ${event.options.scte35_type} command: ${result.response}`)
+							return
+						}
+
+						if (event.options.scte35_type === 'Splice Insert') {
+							Object.assign(this.STATE, {
+								scte35_segmentation_type_id: 'Splice Insert',
+								scte35_segmentation_event_id_hex: `${durVal}s`,
+								scte35_duration_seconds: String(durVal),
+							})
+							applyLastScte35CommandState('Splice Insert', `${durVal}s`)
+						} else if (event.options.scte35_type === 'Cancel') {
+							applyLastScte35CommandState('Cancel', '')
+						}
+
+						if (
+							event.options.scte35_type === 'Provider Placement Opportunity Start' ||
+							event.options.scte35_type === 'Provider Placement Opportunity End'
+						) {
+							try {
+								const decoded = applyDecodedScte35Descriptor(segmentationDescriptor)
+								this.log(
+									'info',
+									`Updated SCTE35 state from sent descriptor: ${decoded.segmentationTypeId} (${describeSegmentationType(
+										decoded.segmentationTypeId
+									)}) ${decoded.segmentationEventIdHex}`
+								)
+							} catch (error) {
+								this.log('error', `Failed to update SCTE35 state from sent descriptor: ${error.message}`)
+							}
+						}
+
+						this.log('info', `SCTE35 ${event.options.scte35_type} command sent to encoder ${selectedEncoderId}`)
+						await refreshAfterAction()
+					} catch (error) {
+						this.log('error', `SCTE35Splice error: ${error.message}`)
 					}
-				}
-			}
-		}
-		// Define SetInputSource0 for V1
-		const SetInputSource0_V1 = {
-			name: 'Set Input Source 0 (V1)',
-			description: 'Set input type for Input 0 (V1)',
-			options: [
-				{
-					type: 'checkbox',
-					label: 'Enable Input Type Change',
-					id: 'enableInputChange',
-					default: true,
 				},
-				{
-					type: 'dropdown',
-					label: 'Input Type',
-					id: 'inputType',
-					default: 'input_sdi',
-					choices: [
-						{ id: 'input_sdi', label: 'SDI' },
-						{ id: 'input_tpg', label: 'TPG' },
-					],
-				}
-			],
-			callback: async (event) => {
-				const inputType = event.options.inputType
-				try {
-					const { id: inChannelId, config: channelConfig } = await getInChannelByHw(0)
-					if (!inChannelId || !channelConfig) {
-						self.log('error', 'Matching input channel (hw=0) not found')
-						return
-					}
-					if (event.options.enableInputChange) {
-						channelConfig.video_input.value = inputType
-					}
-					if (channelConfig.graphic_overlay && typeof channelConfig.graphic_overlay.enable === 'boolean') {
-						channelConfig.graphic_overlay.enable = event.options.enableOverlay
-					}
-					if (Object.prototype.hasOwnProperty.call(channelConfig, 'enable_cef')) {
-						channelConfig.enable_cef = event.options.enableCef
-					}
-					const updateResult = await self.connection.sendCustomRequest(`/in_channels/${inChannelId}`, '', channelConfig, 'PUT')
-					if (updateResult.status !== 'success') {
-						self.log('error', `Failed to update Input 0: ${updateResult.response}`)
-					} else {
-						self.log('info', `Input 0 set to '${channelConfig.video_input.value}'`)
-					}
-				} catch (err) {
-					self.log('error', `SetInputSource0 error: ${err.message}`)
-				}
-				if (typeof self.pollNow === 'function') {
-					await self.pollNow()
-				}
-			}
-		}
-		// Define SetInputSource0 for V0
-		const SetInputSource0_V0 = {
-			name: 'Set Input Source 0 (V0)',
-			description: 'Set input type for Input 0 (V0)',
-			options: [
-				{
-					type: 'checkbox',
-					label: 'Enable Input Type Change',
-					id: 'enableInputChange',
-					default: true,
-				},
-				{
-					type: 'dropdown',
-					label: 'Input Type',
-					id: 'inputType',
-					default: 'input_sdi',
-					choices: [
-						{ id: 'input_sdi', label: 'SDI' },
-						{ id: 'input_hdmi', label: 'HDMI' },
-					],
-				}
-			],
-			callback: async (event) => {
-				const inputType = event.options.inputType
-				try {
-					const { id: inChannelId, config: channelConfig } = await getInChannelByHw(0)
-					if (!inChannelId || !channelConfig) {
-						self.log('error', 'Matching input channel (hw=0) not found')
-						return
-					}
-					if (event.options.enableInputChange) {
-						channelConfig.video_input.value = inputType
-					}
-					const updateResult = await self.connection.sendCustomRequest(`/in_channels/${inChannelId}`, '', channelConfig, 'PUT')
-					if (updateResult.status !== 'success') {
-						self.log('error', `Failed to update Input 0: ${updateResult.response}`)
-					} else {
-						self.log('info', `Input 0 set to '${channelConfig.video_input.value}'`)
-					}
-				} catch (err) {
-					self.log('error', `SetInputSource0 error: ${err.message}`)
-				}
-				if (typeof self.pollNow === 'function') {
-					await self.pollNow()
-				}
-			}
+			},
 		}
 
-		// Conditionally add the correct SetInputSource0 action by model
-		if (this.config.model === 'V1') {
-			actionsToRegister.SetInputSource0_V1 = SetInputSource0_V1
-			// Also add SetInputSource1 and ToggleInputSource1 for V1
-			actionsToRegister.SetInputSource1 = SetInputSource1
-			actionsToRegister.ToggleInputSource1 = ToggleInputSource1
-		} else if (this.config.model === 'V0') {
-			actionsToRegister.SetInputSource0_V0 = SetInputSource0_V0
+		if (this.getInputTypeChoices(0).length > 0) {
+			actions.SetInputSource0 = createSetInputAction(0)
+			actions.ToggleInputSource0 = createToggleInputAction(0)
 		}
 
-		// Register actions
-		self.setActionDefinitions(actionsToRegister)
+		if (this.getInputTypeChoices(1).length > 0) {
+			actions.SetInputSource1 = createSetInputAction(1)
+			actions.ToggleInputSource1 = createToggleInputAction(1)
+		}
+
+		this.setActionDefinitions(actions)
 	},
 }

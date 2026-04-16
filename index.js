@@ -8,13 +8,13 @@ const presets = require('./src/presets')
 const feedbacks = require('./src/feedbacks')
 const utils = require('./src/util')
 const Max = require('./src/Max')
+const device = require('./src/device')
+const { createInitialState } = require('./src/state')
 
 class MaxInstance extends InstanceBase {
 	constructor(internal) {
 		super(internal)
-		let self = this
-		// Assign the methods from the listed files to this class
-		Object.assign(self, {
+		Object.assign(this, {
 			...config,
 			...variables,
 			...polling,
@@ -22,123 +22,65 @@ class MaxInstance extends InstanceBase {
 			...presets,
 			...feedbacks,
 			...utils,
-			...Max, 
+			...device,
 		})
 	}
 
 	async init(config) {
-		let self = this
-		self.log('debug', 'Init Start')
-		self.STATE = {
-			recorder_status_value: 0,
-			recorder_status: 'eRRSUninitialized',
-			stream_status_value: 0,
-			stream_status: 'eRRSUninitialized',
-			storage_media_available: 0,
-			beer_goggles: 'No Beer...',
-			NameCounter: 0,
-			RecordingProfileNames: Array.from(Array(10)).map((e, i) => `${i + 1}`),
-			StreamingProfileNames: Array.from(Array(10)).map((e, i) => `${i + 1}`),
-			LayoutNames: Array.from(Array(10)).map((e, i) => `Layout ${i + 1}`),
-		}
+		this.log('debug', 'Init start')
+		this.STATE = createInitialState()
+		this.pollingInterval = undefined
+		this._pollingBusy = false
+		this.config = config
+		this.presets = presets.bind(this)
 
-		self.pollingInterval = undefined
+		this.updateVariableDefinitions()
+		this.updateFeedbacks()
+		this.subscribeFeedbacks()
 
-		self.config = config
-
-		// Update Variables
-		self.updateVariableDefinitions()
-
-		self.updateFeedbacks()
-		self.subscribeFeedbacks()
-
-		self.presets = presets.bind(self)
-
-		await self.configUpdated(config)
-
-
+		await this.configUpdated(config)
 	}
 
 	async configUpdated(config) {
-		let self = this
-		self.log('debug', 'boot config start')
 		if (config) {
-			self.config = config
+			this.config = config
 		}
 
-		// Update the actions
-		//self.updateActions() //build actions regardless of connection status
-		// Quickly check if certain config values are present and continue setup
-		if (self.config.host && self.config.port) {
-			self.updateStatus(InstanceStatus.Connecting, 'Config Updated')
-			// update our connection in case host has changed
-			self.connection = new Max(self, self.config)
-			self.log('debug', 'config before confirm connection new')
-			self.STATE.device_ip = config.host
-			// Test to confirm connection
-			// Simply send a request to check the output streams
-			let result = await self.connection.sendRequest('/out_streams')
-			const outStreamIds = result.response.out_streams.map(s => s.out_stream_id);
-			self.STATE.out_stream_ids = outStreamIds;
-			self.log('info', 'polling: out_stream_ids → ' + JSON.stringify(outStreamIds));
-
-			// Fetch detailed info for each out stream
-			const outStreamsInfo = [];
-			for (const id of outStreamIds) {
-				const detResult = await self.connection.sendRequest(`/out_streams/${id}`);
-				//self.log('debug', `polling: out_stream detail for ${id}: ` + JSON.stringify(detResult));
-				if (detResult.status === 'success' && detResult.response) {
-					outStreamsInfo.push({
-						out_stream_id: id,
-						name: detResult.response.name,
-						status: { message: detResult.response.status.message },
-					});
-				}
-			}
-			self.STATE.out_streams_info = outStreamsInfo;
-			self.checkFeedbacks()
-			self.log('info', 'index start: out_streams_info → ' + JSON.stringify(outStreamsInfo));
-				// Refresh action definitions so dropdowns update
-			self.log('debug', 'response: ' + JSON.stringify(result))
-			if (result.status != 'success') {
-				self.log('debug', 'config after sendRequest')
-				self.log('error', 'Confirm connection Failure: ' + JSON.stringify(result))
-				self.updateStatus(InstanceStatus.ConnectionFailure, `Could not connect to Max @ ${self.connection.baseUrl}`)
-				return
-			}
-
-			// MOved to before actions Start polling for settings values
-			self.initPolling()
-
-			// Init the presets
-			const presets = self.presets()
-			if (presets && typeof presets === 'object') {
-				self.setPresetDefinitions(presets)
-			} else {
-				self.log('warn', 'Presets function did not return an object (health check).')
-			}
-
-			self.updateStatus(InstanceStatus.Ok)
-		} else {
-			self.updateStatus(InstanceStatus.BadConfig, 'Missing required values')
+		if (!this.config.host || !this.config.port) {
+			this.updateStatus(InstanceStatus.BadConfig, 'Missing required values')
+			this.updateActions()
+			return
 		}
-		self.updateActions()
-		setTimeout(() => {
-			self.log('debug', '1 Delayed updateActions to ensure dropdown population')
-			self.updateActions()
-		}, 1500)
+
+		this.updateStatus(InstanceStatus.Connecting, 'Config updated')
+		this.connection = new Max(this, this.config)
+		this.STATE.device_ip = this.config.host
+
+		const startupResult = await this.refreshAll()
+		if (startupResult.outStreamsResult.status !== 'success') {
+			this.updateStatus(InstanceStatus.ConnectionFailure, `Could not connect to device @ ${this.connection.baseUrl}`)
+			this.updateActions()
+			return
+		}
+
+		await this.refreshSystemInfo()
+		this.checkVariables()
+		await this.refreshDefinitions()
+		this.initPolling()
+		this.updateStatus(InstanceStatus.Ok)
 	}
 
 	async destroy() {
-		let self = this
-		// Cleanup polling
-		if (self.pollingInterval) {
-			clearInterval(self.pollingInterval)
+		if (this.pollingInterval) {
+			clearInterval(this.pollingInterval)
 		}
-		self.log('debug', 'destroy')
+		if (this._postActionPollTimer) {
+			clearTimeout(this._postActionPollTimer)
+		}
+		this.log('debug', 'destroy')
 	}
 }
 
 runEntrypoint(MaxInstance, {
-  upgradeScripts: [],
+	upgradeScripts: [],
 })
