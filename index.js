@@ -8,6 +8,7 @@ const presets = require('./src/presets')
 const feedbacks = require('./src/feedbacks')
 const device = require('./src/device')
 const lifecycle = require('./src/lifecycle')
+const UpgradeScripts = require('./src/upgrades')
 
 class MaxInstance extends InstanceBase {
 	constructor(internal) {
@@ -49,6 +50,4 @@ class MaxInstance extends InstanceBase {
 	}
 }
 
-runEntrypoint(MaxInstance, {
-	upgradeScripts: [],
-})
+runEntrypoint(MaxInstance, UpgradeScripts)
