@@ -17,10 +17,18 @@ function parseInteger(value, { base = 10, min = 0, max = Number.MAX_SAFE_INTEGER
 	return Math.min(max, Math.max(min, parsed))
 }
 
-function sanitizeHex(hex) {
-	return String(hex ?? '')
-		.replace(/[^0-9a-f]/gi, '')
-		.toUpperCase()
+/** Strip whitespace and an optional 0x prefix, rejecting anything that is not whole hex bytes. */
+function strictHex(value, label) {
+	const hex = String(value ?? '')
+		.replace(/\s+/g, '')
+		.replace(/^0x/i, '')
+	if (!/^[0-9a-f]*$/i.test(hex)) {
+		throw new Error(`${label} must be hexadecimal`)
+	}
+	if (hex.length % 2 !== 0) {
+		throw new Error(`${label} must contain whole bytes (even number of hex digits)`)
+	}
+	return hex.toUpperCase()
 }
 
 function toHexByte(value) {
@@ -66,7 +74,13 @@ function buildSegmentationFlags({
 }
 
 function buildSegmentationDescriptor(options = {}) {
-	const eventIdHex = toHexBytes(parseInteger(options.segmentationEventIdHex, { base: 16, max: 0xffffffff }), 4)
+	const rawEventId = String(options.segmentationEventIdHex ?? '')
+		.trim()
+		.replace(/^0x/i, '')
+	if (!/^[0-9a-f]{0,8}$/i.test(rawEventId)) {
+		throw new Error('Segmentation event ID must be up to 8 hex digits')
+	}
+	const eventIdHex = rawEventId.padStart(8, '0').toUpperCase()
 	const flags1 = '7F'
 	const includeDuration = Boolean(options.includeDuration)
 	const flags2 = buildSegmentationFlags({
@@ -81,10 +95,13 @@ function buildSegmentationDescriptor(options = {}) {
 
 	const durationHex = includeDuration ? buildDurationHex(options.durationSeconds) : ''
 	const upidTypeHex = toHexByte(parseInteger(options.segmentationUpidType, { base: 16, max: 0xff, fallback: 0x08 }))
-	const upidHex = sanitizeHex(options.segmentationUpidHex)
+	const upidHex = strictHex(options.segmentationUpidHex, 'Segmentation UPID')
+	if (upidHex.length / 2 > 0xff) {
+		throw new Error('Segmentation UPID must be at most 255 bytes')
+	}
 	const upidLengthHex = toHexByte(upidHex.length / 2)
 	const segmentationTypeIdHex = toHexByte(
-		parseInteger(options.segmentationTypeId, { base: 16, max: 0xff, fallback: includeDuration ? 0x34 : 0x35 })
+		parseInteger(options.segmentationTypeId, { base: 16, max: 0xff, fallback: includeDuration ? 0x34 : 0x35 }),
 	)
 	const segmentNumHex = toHexByte(parseInteger(options.segmentNum, { min: 0, max: 255, fallback: 2 }))
 	const segmentsExpectedHex = toHexByte(parseInteger(options.segmentsExpected, { min: 0, max: 255, fallback: 0 }))
@@ -96,7 +113,7 @@ function buildSegmentationDescriptor(options = {}) {
 }
 
 function decodeSegmentationDescriptorHex(hex) {
-	const payload = sanitizeHex(hex)
+	const payload = strictHex(hex, 'Descriptor')
 	if (payload.length < 4 || payload.slice(0, 2) !== '02') {
 		throw new Error('Descriptor must start with tag 0x02')
 	}
@@ -129,6 +146,9 @@ function decodeSegmentationDescriptorHex(hex) {
 	const segmentationTypeId = read(1)
 	const segmentNum = parseInt(read(1), 16)
 	const segmentsExpected = parseInt(read(1), 16)
+	if (offset > body.length || Number.isNaN(segmentsExpected)) {
+		throw new Error('Descriptor is truncated')
+	}
 
 	return {
 		descriptorTag: '02',

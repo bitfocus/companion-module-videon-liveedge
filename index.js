@@ -1,4 +1,4 @@
-const { InstanceBase, InstanceStatus, runEntrypoint } = require('@companion-module/base')
+const { InstanceBase, runEntrypoint } = require('@companion-module/base')
 
 const config = require('./src/config')
 const variables = require('./src/variables')
@@ -6,10 +6,8 @@ const polling = require('./src/polling')
 const actions = require('./src/actions')
 const presets = require('./src/presets')
 const feedbacks = require('./src/feedbacks')
-const utils = require('./src/util')
-const Max = require('./src/Max')
 const device = require('./src/device')
-const { createInitialState } = require('./src/state')
+const lifecycle = require('./src/lifecycle')
 
 class MaxInstance extends InstanceBase {
 	constructor(internal) {
@@ -19,64 +17,34 @@ class MaxInstance extends InstanceBase {
 			...variables,
 			...polling,
 			...actions,
-			...presets,
 			...feedbacks,
-			...utils,
 			...device,
+			...lifecycle,
 		})
+		this.presets = presets.bind(this)
+		this.connection = null
+		this._pollingBusy = false
+		this._thumbnailBusy = false
+		this.resetState()
 	}
 
 	async init(config) {
-		this.log('debug', 'Init start')
-		this.STATE = createInitialState()
-		this.pollingInterval = undefined
-		this._pollingBusy = false
+		this.log('info', `Videon LiveEdge module v${require('./package.json').version} starting`)
 		this.config = config
-		this.presets = presets.bind(this)
 
 		this.updateVariableDefinitions()
 		this.updateFeedbacks()
-		this.subscribeFeedbacks()
 
 		await this.configUpdated(config)
 	}
 
 	async configUpdated(config) {
-		if (config) {
-			this.config = config
-		}
-
-		if (!this.config.host || !this.config.port) {
-			this.updateStatus(InstanceStatus.BadConfig, 'Missing required values')
-			this.updateActions()
-			return
-		}
-
-		this.updateStatus(InstanceStatus.Connecting, 'Config updated')
-		this.connection = new Max(this, this.config)
-		this.STATE.device_ip = this.config.host
-
-		const startupResult = await this.refreshAll()
-		if (startupResult.outStreamsResult.status !== 'success') {
-			this.updateStatus(InstanceStatus.ConnectionFailure, `Could not connect to device @ ${this.connection.baseUrl}`)
-			this.updateActions()
-			return
-		}
-
-		await this.refreshSystemInfo()
-		this.checkVariables()
-		await this.refreshDefinitions()
-		this.initPolling()
-		this.updateStatus(InstanceStatus.Ok)
+		// Deliberately not awaiting the connection: an unreachable host must not block saving a new config.
+		this.applyConfig(config)
 	}
 
 	async destroy() {
-		if (this.pollingInterval) {
-			clearInterval(this.pollingInterval)
-		}
-		if (this._postActionPollTimer) {
-			clearTimeout(this._postActionPollTimer)
-		}
+		this.closeConnection()
 		this.log('debug', 'destroy')
 	}
 }

@@ -1,4 +1,9 @@
-node_modules
+node_modules/
+package-lock.json
 /pkg
-/pkg.tgz
+/*.tgz
+DEBUG-*
+/.yarn
 .DS_Store
+__pycache__/
+.venv/

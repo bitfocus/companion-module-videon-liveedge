@@ -1,12 +1,13 @@
 {
+	"$schema": "../node_modules/@companion-module/base/assets/manifest.schema.json",
 	"id": "videon-liveedge",
 	"name": "videon-liveedge",
 	"shortname": "liveedge",
-	"description": "Remote control of Videon's LiveEdge recording and streaming appliance.",
-	"version": "2.0.0",
+	"description": "Control and monitor Videon LiveEdge Max and Node encoders: outputs, inputs, encoders, SCTE-35, thumbnails and health.",
+	"version": "0.0.0",
 	"license": "MIT",
-	"repository": "git+https://github.com/VideonLabs/liveedge-compute-code-examples",
-	"bugs": "https://github.com/VideonLabs/liveedge-compute-code-examples",
+	"repository": "git+https://github.com/bitfocus/companion-module-videon-liveedge.git",
+	"bugs": "https://github.com/bitfocus/companion-module-videon-liveedge/issues",
 	"maintainers": [
 		{
 			"name": "Paul Brown",
@@ -15,18 +16,12 @@
 	],
 	"legacyIds": [],
 	"runtime": {
-		"type": "node18",
+		"type": "node22",
 		"api": "nodejs-ipc",
 		"apiVersion": "0.0.0",
 		"entrypoint": "../index.js"
 	},
 	"manufacturer": "Videon",
-	"products": [
-		"LiveEdge"
-	],
-	"keywords": [
-		"Stream",
-		"Encode",
-		"Recording"
-	]
+	"products": ["LiveEdge Max", "LiveEdge Node"],
+	"keywords": ["Encoder", "Streaming", "SRT", "RTMP", "SCTE-35", "Thumbnail"]
 }

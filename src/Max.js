@@ -1,33 +1,58 @@
-const { InstanceStatus } = require('@companion-module/base')
 const http = require('http')
 
-if (!process.__suppressBufferFileWarning) {
-	process.__suppressBufferFileWarning = true
-	process.on('warning', (warning) => {
-		if (warning?.name === 'ExperimentalWarning' && String(warning.message || '').includes('buffer.File')) {
-			return
-		}
+const DEFAULT_TIMEOUT_MS = 5000
+const SYSTEM_API_PORT = 8091
+const AUTH_RETRY_STATUSES = [401, 403, 404]
 
-		console.warn(warning)
-	})
+function failed(response) {
+	return { status: 'failed', response: String(response) }
 }
 
+function describeError(error) {
+	if (error?.name === 'TimeoutError') return 'Request timed out'
+	if (error?.name === 'AbortError') return 'Request aborted'
+	const cause = error?.cause?.code || error?.cause?.message
+	return cause ? `${error.message} (${cause})` : String(error?.message || error)
+}
+
+/**
+ * LiveEdge HTTP client. Every request resolves (never rejects) to
+ * `{ status: 'success' | 'failed', response }`, is bounded by a timeout and is
+ * aborted when the client is destroyed, so a dead host can never block a
+ * reconfiguration.
+ */
 class Max {
-	constructor(instance, config) {
+	constructor(instance, config, options = {}) {
 		this.instance = instance
 		this.session = null
+		this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+		this._abortController = new AbortController()
+		this._authPromise = null
 		this.updateConfig(config)
 	}
 
 	updateConfig(config) {
+		const host = String(config.host || '').trim()
 		this.config = config
 		this.authRequired = Boolean(config.auth_required)
 		this.authPassword = config.auth_password
-		this.baseUrl = `http://${config.host}:${config.port}/v2`
-		this.baseUrlSystem = `http://${config.host}:8091/v1`
-		this.baseUrlCgi = `http://${config.host}/cgi-bin`
-		this.baseUrlSystemMonitor = `http://${config.host}/cgi-bin/sys_monitor.cgi`
-		this.baseUrlLive = `http://${config.host}/live`
+		this.baseUrls = {
+			api: `http://${host}:${config.port}/v2`,
+			system: `http://${host}:${SYSTEM_API_PORT}/v1`,
+			cgi: `http://${host}/cgi-bin`,
+			live: `http://${host}/live`,
+			sysMonitor: `http://${host}/cgi-bin/sys_monitor.cgi`,
+		}
+		this.baseUrl = this.baseUrls.api
+	}
+
+	/** Abort all in-flight requests. The client must not be used afterwards. */
+	destroy() {
+		this._abortController.abort()
+	}
+
+	get destroyed() {
+		return this._abortController.signal.aborted
 	}
 
 	get(path) {
@@ -40,6 +65,10 @@ class Max {
 
 	getLive(path) {
 		return this.request('live', path)
+	}
+
+	getLiveBinary(path) {
+		return this.request('live', path, { binary: true })
 	}
 
 	getSystemMonitor(path = '') {
@@ -62,69 +91,105 @@ class Max {
 		return this.request('api', path, { method: 'DELETE' })
 	}
 
-	async authenticate() {
-		const response = await fetch(`${this.baseUrl}/authenticator/login`, {
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/x-www-form-urlencoded',
-			},
-			body: new URLSearchParams({
-				password_provided: this.authPassword,
-			}),
-		})
+	/**
+	 * Run `fn(signal)` with a signal that fires on timeout or when the client is
+	 * destroyed (AbortSignal.any is not available on Node 18).
+	 */
+	async _withSignal(fn) {
+		const parent = this._abortController.signal
+		const controller = new AbortController()
+		const onAbort = () => controller.abort(parent.reason)
+		const timer = setTimeout(
+			() => controller.abort(new DOMException('Request timed out', 'TimeoutError')),
+			this.timeoutMs,
+		)
+		parent.addEventListener('abort', onAbort, { once: true })
 
-		const result = await response.json()
-		if (result.login !== 'success') {
+		try {
+			return await fn(controller.signal)
+		} finally {
+			clearTimeout(timer)
+			parent.removeEventListener('abort', onAbort)
+		}
+	}
+
+	/** Concurrent requests that hit an auth failure share one login attempt. */
+	authenticate() {
+		if (!this._authPromise) {
+			this._authPromise = this._login().finally(() => {
+				this._authPromise = null
+			})
+		}
+		return this._authPromise
+	}
+
+	async _login() {
+		try {
+			const { response, result } = await this._withSignal(async (signal) => {
+				const response = await fetch(`${this.baseUrl}/authenticator/login`, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+					body: new URLSearchParams({ password_provided: this.authPassword || '' }),
+					signal,
+				})
+				return { response, result: await response.json().catch(() => ({})) }
+			})
+
+			if (result.login !== 'success') {
+				this.session = null
+				this.instance.log('error', 'auth: Failed to authenticate with password')
+				return false
+			}
+
+			const cookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : []
+			if (cookies.length !== 1) {
+				this.session = null
+				this.instance.log('error', `auth: Unexpected cookie response (${cookies.length} cookies)`)
+				return false
+			}
+
+			this.session = cookies[0]
+			this.instance.log('info', 'auth: Successful authentication')
+			return true
+		} catch (error) {
 			this.session = null
-			this.instance.updateStatus(InstanceStatus.ConnectionFailure, 'Failed to authenticate with password')
+			if (!this.destroyed) this.instance.log('error', `auth: login failed: ${describeError(error)}`)
 			return false
 		}
-
-		const cookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : []
-		if (cookies.length !== 1) {
-			this.session = null
-			this.instance.log('error', `auth: Unexpected cookie response ${JSON.stringify(cookies)}`)
-			return false
-		}
-
-		this.session = cookies[0]
-		this.instance.log('info', 'auth: Successful authentication')
-		return true
 	}
 
 	async request(target, path, options = {}) {
 		const method = options.method || 'GET'
-		const body = options.body
-		const baseUrl =
-			target === 'system'
-				? this.baseUrlSystem
-				: target === 'live'
-				? this.baseUrlLive
-				: target === 'cgi'
-				? this.baseUrlCgi
-				: this.baseUrl
-		const url = `${baseUrl}${path}`
+		const url = `${this.baseUrls[target] ?? this.baseUrls.api}${path}`
+
+		if (this.destroyed) {
+			return failed('Connection closed')
+		}
+
+		const send = () =>
+			this._withSignal(async (signal) => {
+				const response = await fetch(url, this.buildFetchOptions(method, options.body, signal))
+				if (this.shouldRetryAuth(response.status)) {
+					await response.body?.cancel().catch(() => {})
+					return { retryAuth: true }
+				}
+				return options.binary ? this.parseBinaryResponse(response, url) : this.parseResponse(response, url)
+			})
 
 		try {
-			let response = await fetch(url, this.buildFetchOptions(method, body))
-			if (this.shouldRetryAuth(response.status)) {
-				const authenticated = await this.authenticate()
-				if (authenticated) {
-					response = await fetch(url, this.buildFetchOptions(method, body))
-				}
+			let result = await send()
+			if (result.retryAuth) {
+				result = (await this.authenticate()) ? await send() : failed('Authentication failed')
 			}
-
-			return await this.parseResponse(response, url)
+			return result.retryAuth ? failed('Authentication rejected by device') : result
 		} catch (error) {
-			this.instance.log('error', `api call failed for ${url}: ${String(error)}`)
-			return {
-				status: 'failed',
-				response: String(error),
-			}
+			const message = describeError(error)
+			if (!this.destroyed) this.instance.log('debug', `api call failed for ${method} ${url}: ${message}`)
+			return failed(message)
 		}
 	}
 
-	buildFetchOptions(method, body) {
+	buildFetchOptions(method, body, signal) {
 		const headers = {}
 		let requestBody
 
@@ -141,11 +206,25 @@ class Max {
 			method,
 			headers,
 			body: requestBody,
+			signal,
 		}
 	}
 
 	shouldRetryAuth(statusCode) {
-		return this.authRequired && [401, 403, 404].includes(statusCode)
+		return this.authRequired && AUTH_RETRY_STATUSES.includes(statusCode)
+	}
+
+	httpFailure(response, url) {
+		this.instance.log('debug', `api call: ${url} returned ${response.status} ${response.statusText}`)
+		return failed(`Device returned ${response.status} ${response.statusText}`.trim())
+	}
+
+	async parseBinaryResponse(response, url) {
+		if (!response.ok) {
+			return this.httpFailure(response, url)
+		}
+
+		return { status: 'success', response: Buffer.from(await response.arrayBuffer()) }
 	}
 
 	async parseResponse(response, url) {
@@ -154,38 +233,33 @@ class Max {
 		}
 
 		if (!response.ok) {
-			this.instance.log('error', `api call: ${url} returned ${response.status} ${response.statusText}`)
-			return {
-				status: 'failed',
-				response: `Device returned ${response.status} ${response.statusText}`,
-			}
+			return this.httpFailure(response, url)
 		}
 
 		const text = await response.text()
-		if (!text) {
-			return { status: 'success', response: null }
-		}
-
-		try {
-			return {
-				status: 'success',
-				response: JSON.parse(text),
-			}
-		} catch (error) {
-			this.instance.log('warn', `api call: non-JSON response from ${url}`)
-			return {
-				status: 'success',
-				response: text,
-			}
-		}
+		return { status: 'success', response: parseBody(text) }
 	}
 
-	async requestSystemMonitor(path) {
-		const targetUrl = `${this.baseUrlSystemMonitor}${path}`
+	/**
+	 * The Node sys_monitor CGI emits headers that fetch rejects, so it is read with
+	 * the tolerant legacy HTTP parser.
+	 */
+	requestSystemMonitor(path) {
+		if (this.destroyed) {
+			return Promise.resolve(failed('Connection closed'))
+		}
 
 		return new Promise((resolve) => {
+			let settled = false
+			const finish = (result) => {
+				if (!settled) {
+					settled = true
+					resolve(result)
+				}
+			}
+
 			try {
-				const urlObj = new URL(targetUrl)
+				const urlObj = new URL(`${this.baseUrls.sysMonitor}${path}`)
 				const req = http.request(
 					{
 						hostname: urlObj.hostname,
@@ -193,9 +267,9 @@ class Max {
 						path: urlObj.pathname + urlObj.search,
 						method: 'GET',
 						insecureHTTPParser: true,
-						headers: {
-							Accept: '*/*',
-						},
+						headers: { Accept: '*/*' },
+						timeout: this.timeoutMs,
+						signal: this._abortController.signal,
 					},
 					(res) => {
 						let raw = ''
@@ -203,50 +277,35 @@ class Max {
 						res.on('data', (chunk) => {
 							raw += chunk
 						})
+						res.on('error', (error) => finish(failed(describeError(error))))
 						res.on('end', () => {
 							if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
-								resolve({
-									status: 'failed',
-									response: `Device returned ${res.statusCode || 'unknown'} ${res.statusMessage || ''}`.trim(),
-								})
+								finish(failed(`Device returned ${res.statusCode || 'unknown'} ${res.statusMessage || ''}`.trim()))
 								return
 							}
 
-							if (!raw) {
-								resolve({ status: 'success', response: null })
-								return
-							}
-
-							try {
-								resolve({
-									status: 'success',
-									response: JSON.parse(raw),
-								})
-							} catch (error) {
-								resolve({
-									status: 'success',
-									response: raw,
-								})
-							}
+							finish({ status: 'success', response: parseBody(raw) })
 						})
-					}
+					},
 				)
 
-				req.on('error', (error) => {
-					resolve({
-						status: 'failed',
-						response: String(error),
-					})
-				})
-
+				req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { name: 'TimeoutError' })))
+				req.on('error', (error) => finish(failed(describeError(error))))
 				req.end()
 			} catch (error) {
-				resolve({
-					status: 'failed',
-					response: String(error),
-				})
+				finish(failed(describeError(error)))
 			}
 		})
+	}
+}
+
+function parseBody(text) {
+	if (!text) return null
+
+	try {
+		return JSON.parse(text)
+	} catch {
+		return text
 	}
 }
 

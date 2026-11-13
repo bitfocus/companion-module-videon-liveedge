@@ -1,5 +1,42 @@
 const { combineRgb } = require('@companion-module/base')
 
+/** Which hardware input's thumbnail/audio to use. Max has one per input; Node only has input 0. */
+const LIVE_INPUT_OPTION = {
+	type: 'dropdown',
+	label: 'Input',
+	id: 'hw',
+	default: '0',
+	choices: [
+		{ id: '0', label: 'Hardware Input 0' },
+		{ id: '1', label: 'Hardware Input 1 (Max only)' },
+	],
+}
+
+/**
+ * Size to render at when Companion does not say how big the button is. Companion
+ * 5.x only sends `feedback.image` to buttons that still have the deprecated
+ * "Image Buffers" override; on other buttons the image element scales the PNG to
+ * fit, so render square at twice the classic 72 px for a sharp result.
+ */
+const DEFAULT_IMAGE_SIZE = 144
+
+function imageSize(feedback) {
+	const width = Number(feedback.image?.width)
+	const height = Number(feedback.image?.height)
+	return width > 0 && height > 0 ? { width, height } : { width: DEFAULT_IMAGE_SIZE, height: DEFAULT_IMAGE_SIZE }
+}
+
+const HW_CHANNEL_OPTION = {
+	type: 'dropdown',
+	label: 'Hardware Channel',
+	id: 'hw',
+	default: '0',
+	choices: [
+		{ id: '0', label: 'Channel 0' },
+		{ id: '1', label: 'Channel 1' },
+	],
+}
+
 module.exports = {
 	updateFeedbacks() {
 		const choicesList = this.getOutStreamChoices()
@@ -16,11 +53,13 @@ module.exports = {
 			return stream?.status?.message || 'Unknown'
 		}
 
-		const resolveAudioLevel = (channel, window) => {
-			const variableId = `audio_level_ch${channel}_db_${window}`
-			const value = Number(this.STATE?.[variableId])
+		const resolveAudioLevel = (hw, channel, window) => {
+			const raw = this.getAudioLevel(hw || 0, channel, window)
+			const value = raw === '' || raw === undefined || raw === null ? NaN : Number(raw)
 			return Number.isFinite(value) ? value : null
 		}
+
+		const isErrorStatus = (message) => !['Off', 'Pending', 'Running'].includes(message)
 
 		const normalizeDetectedFormat = (value) => {
 			const format = String(value || '').trim()
@@ -31,20 +70,9 @@ module.exports = {
 		this.setFeedbackDefinitions({
 			InputDetected: {
 				type: 'advanced',
-				name: 'Input Detected (per channel)',
+				name: 'Input: Signal Detected',
 				description: 'Background green if detected is true; red if false',
-				options: [
-					{
-						type: 'dropdown',
-						label: 'Hardware Channel',
-						id: 'hw',
-						default: '0',
-						choices: [
-							{ id: '0', label: 'Channel 0' },
-							{ id: '1', label: 'Channel 1' },
-						],
-					},
-				],
+				options: [HW_CHANNEL_OPTION],
 				callback: (feedback) => {
 					const hw = String(feedback.options.hw || '0')
 					const detected = Boolean(this.STATE?.[`in_channel_${hw}_detected`])
@@ -56,20 +84,9 @@ module.exports = {
 			},
 			InputToggleStatus: {
 				type: 'advanced',
-				name: 'Input Toggle Status',
+				name: 'Input: Source and Format',
 				description: 'Shows current input source and detected resolution, with green/red signal state',
-				options: [
-					{
-						type: 'dropdown',
-						label: 'Hardware Channel',
-						id: 'hw',
-						default: '0',
-						choices: [
-							{ id: '0', label: 'Channel 0' },
-							{ id: '1', label: 'Channel 1' },
-						],
-					},
-				],
+				options: [HW_CHANNEL_OPTION],
 				callback: (feedback) => {
 					const hw = String(feedback.options.hw || '0')
 					const detected = Boolean(this.STATE?.[`in_channel_${hw}_detected`])
@@ -85,19 +102,10 @@ module.exports = {
 			},
 			InputSourceStatus: {
 				type: 'advanced',
-				name: 'Input Source Status',
+				name: 'Input: Source Selected',
 				description: 'Shows a fixed source label and turns green only when that source is selected with signal present',
 				options: [
-					{
-						type: 'dropdown',
-						label: 'Hardware Channel',
-						id: 'hw',
-						default: '0',
-						choices: [
-							{ id: '0', label: 'Channel 0' },
-							{ id: '1', label: 'Channel 1' },
-						],
-					},
+					HW_CHANNEL_OPTION,
 					{
 						type: 'textinput',
 						label: 'Target Input Type',
@@ -114,12 +122,15 @@ module.exports = {
 				callback: (feedback) => {
 					const hw = String(feedback.options.hw || '0')
 					const detected = Boolean(this.STATE?.[`in_channel_${hw}_detected`])
-					const currentInputValue = String(this.STATE?.[`in_channel_${hw}_video_input`] || '').trim().toUpperCase()
+					const currentInputValue = String(this.STATE?.[`in_channel_${hw}_video_input`] || '')
+						.trim()
+						.toUpperCase()
 					const targetInputType = String(feedback.options.targetInputType || 'Unknown').trim() || 'Unknown'
 					const targetInputValue = String(feedback.options.targetInputValue || '').trim()
-					const targetLabel = targetInputType.toUpperCase()
 					const detectedFormat = normalizeDetectedFormat(this.STATE?.[`in_channel_${hw}_detected_format`])
-					const expectedInputValue = String(targetInputValue || '').replace(/^input_/i, '').toUpperCase()
+					const expectedInputValue = String(targetInputValue || '')
+						.replace(/^input_/i, '')
+						.toUpperCase()
 					const isActive = detected && currentInputValue === expectedInputValue
 
 					return {
@@ -131,7 +142,7 @@ module.exports = {
 			},
 			outStreamStatus: {
 				type: 'boolean',
-				name: 'Output Stream Status',
+				name: 'Output: Status',
 				description: 'Indicate the status of a specific output stream',
 				defaultStyle: {
 					color: white,
@@ -163,7 +174,7 @@ module.exports = {
 					const expectedStatus = feedback.options.status
 
 					if (expectedStatus === 'Error') {
-						return !['Off', 'Pending', 'Running'].includes(actualStatus)
+						return isErrorStatus(actualStatus)
 					}
 
 					return actualStatus === expectedStatus
@@ -171,7 +182,7 @@ module.exports = {
 			},
 			OutputError: {
 				type: 'boolean',
-				name: 'Output Error',
+				name: 'Output: Error',
 				description: 'True when the selected output is enabled and currently in an error state',
 				defaultStyle: {
 					color: white,
@@ -188,15 +199,15 @@ module.exports = {
 				],
 				callback: (feedback) => {
 					const stream = this.STATE.out_streams_info?.find(
-						(entry) => String(entry.out_stream_id) === String(feedback.options.streamId)
+						(entry) => String(entry.out_stream_id) === String(feedback.options.streamId),
 					)
 					if (!stream || stream.enable === false) return false
-					return !['Off', 'Pending', 'Running'].includes(stream?.status?.message || 'Unknown')
+					return isErrorStatus(stream?.status?.message || 'Unknown')
 				},
 			},
 			AnyOutputRunning: {
 				type: 'boolean',
-				name: 'Any Output Running',
+				name: 'Outputs: Any Running',
 				description: 'True when any non-thumbnail enabled output is currently running',
 				defaultStyle: {
 					color: white,
@@ -208,19 +219,20 @@ module.exports = {
 						(stream) =>
 							stream.output_type !== 'thumbnail' &&
 							stream.enable === true &&
-							(stream?.status?.message || 'Unknown') === 'Running'
+							(stream?.status?.message || 'Unknown') === 'Running',
 					)
 				},
 			},
 			AudioLevelAboveThreshold: {
 				type: 'boolean',
-				name: 'Audio Level Above Threshold',
+				name: 'Audio: Level Above Threshold',
 				description: 'True when the selected channel audio level is above the chosen dB threshold',
 				defaultStyle: {
 					color: white,
 					bgcolor: green,
 				},
 				options: [
+					LIVE_INPUT_OPTION,
 					{
 						type: 'dropdown',
 						label: 'Channel',
@@ -250,16 +262,102 @@ module.exports = {
 						regex: '-?\\d+(\\.\\d+)?',
 					},
 				],
-				callback: (feedback) => {
-					const level = resolveAudioLevel(feedback.options.channel, feedback.options.window)
-					const threshold = Number(feedback.options.threshold)
+				callback: async (feedback, context) => {
+					const level = resolveAudioLevel(feedback.options.hw, feedback.options.channel, feedback.options.window)
+					const rawThreshold = String(feedback.options.threshold ?? '')
+					const threshold = Number(
+						rawThreshold.includes('$(') ? await context.parseVariablesInString(rawThreshold) : rawThreshold,
+					)
 					if (level === null || !Number.isFinite(threshold)) return false
 					return level >= threshold
 				},
 			},
+			LiveThumbnailImage: {
+				type: 'advanced',
+				name: 'Thumbnail: Live Image',
+				description: "Displays the selected input's live thumbnail on a button",
+				options: [LIVE_INPUT_OPTION],
+				callback: async (feedback) => {
+					const { width, height } = imageSize(feedback)
+					const png64 = await this.getThumbnailPng64(width, height, feedback.options.hw)
+					if (!png64) {
+						return {
+							text: 'Thumb\nWaiting',
+							color: white,
+							bgcolor: black,
+						}
+					}
+
+					return {
+						text: '',
+						color: white,
+						bgcolor: black,
+						png64,
+						pngalignment: 'center:center',
+					}
+				},
+			},
+			LiveThumbnailTileImage: {
+				type: 'advanced',
+				name: 'Thumbnail: Mosaic Tile',
+				description: "Displays one tile from a 4 x 3 grid of the selected input's live thumbnail",
+				options: [
+					LIVE_INPUT_OPTION,
+					{
+						type: 'dropdown',
+						label: 'Row',
+						id: 'row',
+						default: '0',
+						choices: [
+							{ id: '0', label: 'Top Row' },
+							{ id: '1', label: 'Middle Row' },
+							{ id: '2', label: 'Bottom Row' },
+						],
+					},
+					{
+						type: 'dropdown',
+						label: 'Column',
+						id: 'col',
+						default: '0',
+						choices: [
+							{ id: '0', label: 'Left Column' },
+							{ id: '1', label: 'Inner Left Column' },
+							{ id: '2', label: 'Inner Right Column' },
+							{ id: '3', label: 'Right Column' },
+						],
+					},
+				],
+				callback: async (feedback) => {
+					const { width, height } = imageSize(feedback)
+					const png64 = await this.getThumbnailTilePng64(
+						width,
+						height,
+						feedback.options.row,
+						feedback.options.col,
+						3,
+						4,
+						feedback.options.hw,
+					)
+					if (!png64) {
+						return {
+							text: 'Tile\nWaiting',
+							color: white,
+							bgcolor: black,
+						}
+					}
+
+					return {
+						text: '',
+						color: white,
+						bgcolor: black,
+						png64,
+						pngalignment: 'center:center',
+					}
+				},
+			},
 			ScteLastDecodeType: {
 				type: 'boolean',
-				name: 'SCTE Last Decode Type',
+				name: 'SCTE-35: Last Segmentation Type',
 				description: 'True when the last decoded SCTE segmentation type matches the selected type',
 				defaultStyle: {
 					color: white,
@@ -286,12 +384,12 @@ module.exports = {
 			},
 			DeviceStreamStatus: {
 				type: 'advanced',
-				name: 'Device Stream Overall Status',
+				name: 'Outputs: Overall Status',
 				description: 'Shows if all output streams are Off, all Running, or in a Mixed state',
 				options: [],
 				callback: () => {
 					const trackedStreams = (this.STATE.out_streams_info || []).filter(
-						(stream) => stream.output_type !== 'thumbnail' && stream.name && stream.name.trim() !== ''
+						(stream) => stream.output_type !== 'thumbnail' && stream.name && stream.name.trim() !== '',
 					)
 
 					if (trackedStreams.length === 0) {
@@ -299,7 +397,7 @@ module.exports = {
 					}
 
 					const statuses = trackedStreams.map((stream) =>
-						stream.enable === false ? 'Off' : stream?.status?.message || 'Unknown'
+						stream.enable === false ? 'Off' : stream?.status?.message || 'Unknown',
 					)
 
 					const uniqueStatuses = [...new Set(statuses)]
