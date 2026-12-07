@@ -275,3 +275,22 @@ test('presets are grouped, use known actions, and reboot needs a hold', async (t
 		}
 	}
 })
+
+test('SCTE-35 monitors start at "No cue yet" and show short readouts after a cue', async (t) => {
+	const { instance } = await connectedInstance(t)
+	const v = instance.variableValues
+	assert.equal(v.scte35_cue_short, 'No cue yet')
+	assert.equal(v.scte35_segment_short, 'No cue yet')
+
+	await instance.actionDefinitions.DecodeScte35Descriptor.callback(
+		{ options: { descriptorHex: '021c435545494800008e7fcf00005265c008080000000000000000340200' } },
+		context,
+	)
+	assert.equal(v.scte35_cue_short, 'PPO Start')
+	assert.equal(v.scte35_segment_short, '34 PPO Start')
+	assert.equal(v.scte35_last_command, 'Provider Placement Opportunity Start', 'long form is unchanged')
+
+	const presets = instance.presets()
+	assert.match(presets.scte35LastCommandMonitor.style.text, /scte35_cue_short/)
+	assert.match(presets.scte35DecodedMonitor.style.text, /scte35_segment_short/)
+})

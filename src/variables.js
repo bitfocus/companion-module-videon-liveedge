@@ -39,6 +39,8 @@ const VARIABLES = [
 	['scte35_decoded_raw', 'SCTE35 Decoded Raw'],
 	['scte35_identifier', 'SCTE35 Identifier'],
 	['scte35_last_command', 'SCTE35 Last Command'],
+	['scte35_cue_short', 'SCTE35 Last Cue (short)'],
+	['scte35_segment_short', 'SCTE35 Last Segmentation Type (short)'],
 	['scte35_last_command_detail', 'SCTE35 Last Command Detail'],
 	['scte35_segmentation_event_id_hex', 'SCTE35 Event ID Hex'],
 	['scte35_segmentation_type_id', 'SCTE35 Segmentation Type ID'],

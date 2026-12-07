@@ -1,6 +1,11 @@
 const { InstanceStatus } = require('@companion-module/base')
 const { UPDATE_SKIPPED } = require('./constants')
-const { buildSegmentationDescriptor, decodeSegmentationDescriptorHex, describeSegmentationType } = require('./scte35')
+const {
+	buildSegmentationDescriptor,
+	decodeSegmentationDescriptorHex,
+	describeSegmentationType,
+	shortSegmentationType,
+} = require('./scte35')
 
 const SCTE35_PPO_START = 'Provider Placement Opportunity Start'
 const SCTE35_PPO_END = 'Provider Placement Opportunity End'
@@ -626,9 +631,12 @@ module.exports = {
 
 		const applyDecodedScte35Descriptor = (decoded) => {
 			const description = describeSegmentationType(decoded.segmentationTypeId)
+			const short = shortSegmentationType(decoded.segmentationTypeId)
 			publishScteState({
 				scte35_last_command: description,
 				scte35_last_command_detail: decoded.segmentationEventIdHex,
+				scte35_cue_short: short,
+				scte35_segment_short: `${decoded.segmentationTypeId} ${short}`,
 				scte35_decoded_raw: JSON.stringify(decoded),
 				scte35_identifier: decoded.identifier,
 				scte35_segmentation_event_id_hex: decoded.segmentationEventIdHex,
@@ -713,9 +721,11 @@ module.exports = {
 					scte35_duration_seconds: String(durVal),
 					scte35_last_command: 'Splice Insert',
 					scte35_last_command_detail: `${durVal}s`,
+					scte35_cue_short: `Splice ${durVal}s`,
+					scte35_segment_short: `Splice ${durVal}s`,
 				})
 			} else if (type === 'Cancel') {
-				publishScteState({ scte35_last_command: 'Cancel', scte35_last_command_detail: '' })
+				publishScteState({ scte35_last_command: 'Cancel', scte35_last_command_detail: '', scte35_cue_short: 'Cancel' })
 			} else {
 				applyDecodedScte35Descriptor(decoded)
 			}

@@ -195,6 +195,12 @@ const protocol = {
  * A labelled ("full") icon: the artwork is shrunk and lowered so the top-right corner
  * stays clear for the encoder / input number Companion draws there.
  */
+/**
+ * A monitor icon: small artwork in the middle, leaving the top for a drawn label and
+ * the bottom for the readout Companion writes from variables.
+ */
+const monitor = (art) => `<g transform="translate(14.4 13) scale(0.6)">${art}</g>`
+
 const full = (art, labelText, labelFill) =>
 	`<g transform="translate(5.8 11) scale(0.84)">${art}</g>` + label(labelText, labelFill)
 
@@ -236,8 +242,9 @@ const ICONS = {
 	scte_splice_30: full(glyph.scte(C.orange, true), 'SPLICE 30s'),
 	scte_splice_60: full(glyph.scte(C.orange, true), 'SPLICE 60s'),
 	scte_cancel: full(glyph.scte(C.grey) + cancelMark, 'CANCEL'),
-	scte_decode: full(glyph.scte(C.violet), 'DECODE', C.grey),
-	scte_monitor: glyph.scte(C.orange),
+	scte_decode: full(glyph.scte(C.violet), 'DECODE'),
+	scte_last_cue: monitor(glyph.scte(C.orange)),
+	scte_last_segment: monitor(glyph.scte(C.violet)),
 	// monitoring: Companion writes the reading underneath
 	mon_temp: glyph.thermometer(),
 	mon_power: glyph.bolt(),

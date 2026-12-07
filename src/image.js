@@ -159,6 +159,8 @@ const BADGE_GLYPHS = require('./badge-glyphs')
 
 /** Where the ID's capital letters start, in 72 px button units: under the icon's glass outline. */
 const BADGE_CAP_TOP = 6.5
+/** Widest a label may be, in 72 px units: inside the glass outline with a little margin. */
+const BADGE_MAX_WIDTH = 52
 const decodedGlyphs = new Map()
 
 async function glyphImage(char) {
@@ -194,12 +196,20 @@ async function drawBadge(iconDataUrl, text) {
 	const widths = pieces.map((piece) => (piece ? piece.bitmap.width : space))
 	const total = widths.reduce((sum, width) => sum + width, 0) + tracking * (chars.length - 1)
 
-	let x = Math.round((icon.bitmap.width - total) / 2)
-	const y = Math.round(BADGE_CAP_TOP * scale) - capTop
+	// Lay the glyphs out on a strip, then shrink the strip if it would run past the outline.
+	const strip = new Jimp({ width: Math.max(1, total), height: pieces.find(Boolean)?.bitmap.height || 1, color: 0 })
+	let x = 0
 	pieces.forEach((piece, index) => {
-		if (piece) icon.composite(piece, x, y)
+		if (piece) strip.composite(piece, x, 0)
 		x += widths[index] + tracking
 	})
+	const maxWidth = Math.round(BADGE_MAX_WIDTH * scale)
+	const fit = Math.min(1, maxWidth / total)
+	if (fit < 1) strip.resize({ w: Math.round(total * fit), h: Math.round(strip.bitmap.height * fit) })
+
+	const left = Math.round((icon.bitmap.width - strip.bitmap.width) / 2)
+	const top = Math.round(BADGE_CAP_TOP * scale - capTop * fit)
+	icon.composite(strip, left, top)
 	return toPng64(icon)
 }
 

@@ -195,8 +195,31 @@ function describeSegmentationType(segmentationTypeId) {
 	return descriptions[normalized] || 'Unknown'
 }
 
+/** Short form for small displays (button readouts), e.g. '34' -> 'PPO Start'. */
+function shortSegmentationType(segmentationTypeId) {
+	const normalized = String(segmentationTypeId || '').toUpperCase()
+	const short = {
+		10: 'Program Start',
+		11: 'Program End',
+		22: 'Break Start',
+		23: 'Break End',
+		30: 'Ad Start',
+		31: 'Ad End',
+		32: 'Dist Ad Start',
+		33: 'Dist Ad End',
+		34: 'PPO Start',
+		35: 'PPO End',
+		36: 'DPO Start',
+		37: 'DPO End',
+		38: 'Overlay Start',
+		39: 'Overlay End',
+	}
+	return short[normalized] || `Type ${normalized}`
+}
+
 module.exports = {
 	buildSegmentationDescriptor,
 	decodeSegmentationDescriptorHex,
 	describeSegmentationType,
+	shortSegmentationType,
 }

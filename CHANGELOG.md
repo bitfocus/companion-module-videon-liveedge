@@ -13,6 +13,7 @@
 - A reboot or reset that the device doesn't answer (it goes down mid-request) is reported as requested, not as a failure.
 - Encoder and output actions with nothing selected say so, instead of a misleading "does not expose bitrate" error.
 - Encoder and input IDs (and HOLD) are drawn into the preset icons, centred at the top with space below the icon's outline, so they look the same in every Companion version; Companion's top-centred text is used until they're drawn.
+- SCTE-35 monitor presets are labelled LAST CUE and SEGMENT, read "No cue yet" until the first cue, and show short readouts from the new `scte35_cue_short` / `scte35_segment_short` variables; the test buttons are labelled PPO START / PPO END. Long drawn labels shrink to fit.
 
 ## 2.3.0
 

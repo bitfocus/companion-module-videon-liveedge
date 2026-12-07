@@ -71,9 +71,11 @@ const BADGE_SIZE = 10
  * Icon with a small orange ID centred at the top. The module draws the ID into the icon,
  * just under its outline; until that image is ready Companion draws it as top-centred text.
  */
-function makeBadgeStyle(self, icon, badge) {
+function makeBadgeStyle(self, icon, badge, readout) {
 	const drawn = self.getBadgedIcon?.(icon, badge)
-	if (drawn) return { ...iconStyle(icon), png64: drawn }
+	// `readout` is bottom text (e.g. variables) that Companion writes under the artwork.
+	if (drawn) return { ...iconStyle(icon, readout?.text ?? '', { size: readout?.size ?? '14' }), png64: drawn }
+	if (readout) return iconStyle(icon, readout.text, { size: readout.size ?? '14' })
 	return iconStyle(icon, badge, { alignment: 'center:top', color: ORANGE, size: BADGE_SIZE })
 }
 
@@ -135,7 +137,7 @@ function presetId(index, legacyId, newId) {
 module.exports = function presets() {
 	const self = this
 	const v = (variable) => `$(${self.label}:${variable})`
-	const badgeStyle = (icon, badge) => makeBadgeStyle(self, icon, badge)
+	const badgeStyle = (icon, badge, readout) => makeBadgeStyle(self, icon, badge, readout)
 	const presets = {}
 	const state = self.STATE || {}
 
@@ -355,32 +357,36 @@ module.exports = function presets() {
 	presets.scte35_note = note(
 		SCTE,
 		scteEncoders.length > 0
-			? 'Each SCTE-35 encoder has its own set of cue buttons above. These monitors show the last cue.'
-			: 'This device has no SCTE-35 data encoder, so there are no cue buttons. Add one on the LiveEdge to get them.',
+			? 'Cue buttons are in each "SCTE-35 Encoder" group. LAST CUE and SEGMENT show the last cue sent (or decoded) from Companion; they read "No cue yet" until then. The DECODE buttons are tests: they decode a sample PPO cue into the SCTE-35 variables and send nothing to the device.'
+			: 'This device has no SCTE-35 data encoder, so there are no cue buttons. Add one on the LiveEdge to get them. The DECODE buttons are tests and send nothing to the device.',
 	)
 	presets.scte35LastCommandMonitor = monitorButton(
 		SCTE,
 		'Last SCTE-35 Command',
-		iconStyle('scte_monitor', `${v('scte35_last_command')}\\n${v('scte35_last_command_detail')}`, { size: '7' }),
+		badgeStyle('scte_last_cue', 'LAST CUE', {
+			text: `${v('scte35_cue_short')}\\n${v('scte35_last_command_detail')}`,
+			size: '7',
+		}),
 	)
 	presets.scte35DecodedMonitor = monitorButton(
 		SCTE,
 		'Last Segmentation Type',
-		iconStyle('scte_monitor', `${v('scte35_segmentation_type_id')}\\n${v('scte35_segmentation_event_id_hex')}`, {
+		badgeStyle('scte_last_segment', 'SEGMENT', {
+			text: `${v('scte35_segment_short')}\\n${v('scte35_segmentation_event_id_hex')}`,
 			size: '7',
 		}),
 	)
 	presets.decodeScte35Start = actionButton(
 		SCTE,
 		'Test: Decode PPO Start Descriptor',
-		badgeStyle('scte_decode', 'START'),
+		badgeStyle('scte_decode', 'PPO START'),
 		'DecodeScte35Descriptor',
 		{ descriptorHex: LEGACY_SCTE_START },
 	)
 	presets.decodeScte35End = actionButton(
 		SCTE,
 		'Test: Decode PPO End Descriptor',
-		badgeStyle('scte_decode', 'END'),
+		badgeStyle('scte_decode', 'PPO END'),
 		'DecodeScte35Descriptor',
 		{ descriptorHex: LEGACY_SCTE_END },
 	)

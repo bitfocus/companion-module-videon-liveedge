@@ -60,7 +60,7 @@ Device: `device_ip`, `device_name`, `serial_number`, `mac_address`, `healthInfoS
 System (newer firmware): `device_type`, `firmware_version`, `system_version`, `health_status`, `health_warnings`, `cpu_temperature`, `cpu_percent`.
 Inputs: `in_channel_0_detected_format`, `in_channel_0_video_input`, `in_channel_0_detected` (and `in_channel_1_…` on Max).
 Audio: `audio_level_summary`, `audio_level_ch1_db_200ms`, `audio_level_ch2_db_5s` and per input `in_channel_1_audio_level_summary` etc.
-SCTE-35: `scte35_last_command`, `scte35_last_command_detail`, `scte35_segmentation_type_id`, `scte35_segmentation_event_id_hex`, `scte35_duration_seconds` and more.
+SCTE-35: `scte35_cue_short` and `scte35_segment_short` (short forms for buttons, "No cue yet" until the first cue), `scte35_last_command`, `scte35_last_command_detail`, `scte35_segmentation_type_id`, `scte35_segmentation_event_id_hex`, `scte35_duration_seconds` and more.
 Outputs and encoders: `out_stream_ids`, `out_streams_info`, `vid_encoder_info`, `aud_encoder_info` (JSON, for advanced use).
 
 ### Presets
@@ -71,6 +71,7 @@ Presets appear once the module has connected and are rebuilt whenever the device
 - **Inputs**: for each input the device reports, a signal monitor, a button for every source it supports (SDI, HDMI, Auto, TPG) and a cycle button.
 - **Video Encoder N / Audio Encoder N**: a set per encoder: bitrate steps and ± buttons.
 - **SCTE-35 Encoder N**: a set per SCTE-35 encoder: PPO Start, PPO End, Splice Insert 30 s and 60 s (no pre-roll) and Cancel, aimed at that encoder. **SCTE-35** has monitors for the last cue and test decoders.
+  The general **SCTE-35** group has **LAST CUE** and **SEGMENT** monitors (the last cue sent or decoded from Companion; "No cue yet" until then; cues sent from elsewhere are not shown) and two **DECODE** test buttons that decode a sample PPO Start / End cue into the variables without sending anything to the device.
 - **Monitoring**: device name and IP, temperature, power (Max), On Air, audio levels per input.
 - **Thumbnails** and **Mosaic: Input N (4 x 3)**: live pictures; place the 12 Mosaic tiles in a 4 x 3 block.
 - **Device**: Refresh Now, and Reboot, which only fires after a 2 second hold.
