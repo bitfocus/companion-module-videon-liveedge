@@ -64,8 +64,11 @@ function iconStyle(
 }
 
 /** Icon with a small orange number in the top-right corner (encoder, input). */
+/** Text size of the small orange corner labels (encoder / input number, HOLD). */
+const BADGE_SIZE = 10
+
 function badgeStyle(icon, badge) {
-	return iconStyle(icon, badge, { alignment: 'right:top', color: ORANGE })
+	return iconStyle(icon, badge, { alignment: 'right:top', color: ORANGE, size: BADGE_SIZE })
 }
 
 function textStyle(text, bgcolor = CHARCOAL, size = 'auto') {
@@ -459,7 +462,7 @@ module.exports = function presets() {
 		type: 'button',
 		category: DEVICE,
 		name: 'Reboot Device (hold 2 seconds)',
-		style: iconStyle('reboot', 'HOLD', { alignment: 'right:top', color: ORANGE }),
+		style: badgeStyle('reboot', 'HOLD'),
 		// Reboot interrupts every output, so it only fires after a 2 second hold.
 		steps: [
 			{
@@ -476,7 +479,7 @@ module.exports = function presets() {
 		presets.restartEncoder = holdButton(
 			DEVICE,
 			'Restart Encoder (hold 2 seconds)',
-			iconStyle('restart_encoder', 'HOLD', { alignment: 'right:top', color: ORANGE }),
+			badgeStyle('restart_encoder', 'HOLD'),
 			2000,
 			'RestartApplication',
 			{ slug: 'videon-daemon' },
@@ -484,7 +487,7 @@ module.exports = function presets() {
 		presets.resetSettings = holdButton(
 			DEVICE,
 			'Reset Settings (hold 5 seconds)',
-			iconStyle('reset_settings', '5s', { alignment: 'right:top', color: ORANGE }),
+			badgeStyle('reset_settings', '5s'),
 			5000,
 			'ResetSettings',
 			{ confirm: true },
