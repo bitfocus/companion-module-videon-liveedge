@@ -62,7 +62,9 @@ const defaultRoutes = {
 }
 
 /** A Companion instance stand-in built from the same mixins as index.js. */
-function createInstance(config, connectionOptions = { timeoutMs: 300 }) {
+function createInstance(config, options = { timeoutMs: 300 }) {
+	// Drawing icon IDs is CPU-heavy; tests that check it call drawMissingBadges() themselves.
+	const connectionOptions = { drawBadges: false, ...options }
 	const instance = {
 		...variables,
 		...polling,

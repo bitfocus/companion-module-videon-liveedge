@@ -155,7 +155,56 @@ async function cropMosaicTileToPng64(mosaic, x, y, w, h, row, col, totalRows, to
 	return toPng64(tile)
 }
 
+const BADGE_GLYPHS = require('./badge-glyphs')
+
+/** Where the ID's capital letters start, in 72 px button units: under the icon's glass outline. */
+const BADGE_CAP_TOP = 6.5
+const decodedGlyphs = new Map()
+
+async function glyphImage(char) {
+	if (!decodedGlyphs.has(char)) {
+		const glyph = BADGE_GLYPHS.glyphs[char]
+		decodedGlyphs.set(char, glyph ? Jimp.read(Buffer.from(glyph.png, 'base64')) : Promise.resolve(null))
+	}
+	return decodedGlyphs.get(char)
+}
+
+const decodedIcons = new Map()
+
+/** Decode each base icon once; several IDs are drawn onto the same icon. */
+function decodedIcon(iconDataUrl) {
+	if (!decodedIcons.has(iconDataUrl)) {
+		decodedIcons.set(iconDataUrl, Jimp.read(Buffer.from(iconDataUrl.split(',')[1], 'base64')))
+	}
+	return decodedIcons.get(iconDataUrl)
+}
+
+/**
+ * Draw `text` (an encoder or input ID) centred along the top of an icon data URL.
+ * Returns the new data URL, or null when the text uses a character without a glyph.
+ */
+async function drawBadge(iconDataUrl, text) {
+	const chars = [...String(text)]
+	if (chars.length === 0 || chars.some((char) => char !== ' ' && !BADGE_GLYPHS.glyphs[char])) return null
+
+	const icon = (await decodedIcon(iconDataUrl)).clone()
+	const scale = icon.bitmap.width / 72
+	const { tracking, space, capTop } = BADGE_GLYPHS
+	const pieces = await Promise.all(chars.map((char) => (char === ' ' ? null : glyphImage(char))))
+	const widths = pieces.map((piece) => (piece ? piece.bitmap.width : space))
+	const total = widths.reduce((sum, width) => sum + width, 0) + tracking * (chars.length - 1)
+
+	let x = Math.round((icon.bitmap.width - total) / 2)
+	const y = Math.round(BADGE_CAP_TOP * scale) - capTop
+	pieces.forEach((piece, index) => {
+		if (piece) icon.composite(piece, x, y)
+		x += widths[index] + tracking
+	})
+	return toPng64(icon)
+}
+
 module.exports = {
+	drawBadge,
 	cropMosaicTileToPng64,
 	cropToPng64,
 	normalizeMeterLevel,

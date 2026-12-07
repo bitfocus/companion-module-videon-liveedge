@@ -1,9 +1,12 @@
 const crypto = require('crypto')
 const { isDeepStrictEqual } = require('util')
 const { INPUT_TYPE_LABELS, MODEL_CAPABILITIES, DEFAULT_MODEL, UPDATE_SKIPPED } = require('./constants')
-const { cropMosaicTileToPng64, normalizeMeterLevel, renderContained, renderMosaic } = require('./image')
+const { cropMosaicTileToPng64, drawBadge, normalizeMeterLevel, renderContained, renderMosaic } = require('./image')
+const ICONS = require('./icons')
 
 const NOT_CONNECTED = { status: 'failed', response: 'Not connected' }
+/** Icons with an ID drawn in, keyed by icon and ID. The same pair always draws the same image. */
+const badgedIcons = new Map()
 /** How often to look again for Videon Supervisor on a device that didn't have it (e.g. after a firmware update). */
 const SUPERVISOR_RECHECK_MS = 10 * 60 * 1000
 
@@ -770,7 +773,49 @@ module.exports = {
 		this._definitionSignature = signature
 		this.updateActions()
 		this.updateFeedbacks()
+		this.publishPresets()
+	},
+
+	/**
+	 * Set the presets. Icons whose ID hasn't been drawn yet use Companion's text for the
+	 * moment; they are drawn in the background and the presets are then set again.
+	 */
+	publishPresets() {
+		this._badgeMisses = new Set()
 		this.setPresetDefinitions(this.presets())
+		if (this._badgeMisses.size > 0 && this.connectionOptions?.drawBadges !== false) void this.drawMissingBadges()
+	},
+
+	/** An icon with `text` drawn along its top, or null (and noted) when not drawn yet. */
+	getBadgedIcon(icon, text) {
+		const key = `${icon}|${text}`
+		if (badgedIcons.has(key)) return badgedIcons.get(key)
+		this._badgeMisses?.add(key)
+		return null
+	},
+
+	async drawMissingBadges() {
+		if (this._drawingBadges) return
+		this._drawingBadges = true
+		try {
+			const connection = this.connection
+			for (const key of this._badgeMisses) {
+				const [icon, ...rest] = key.split('|')
+				if (!badgedIcons.has(key) && ICONS[icon]) {
+					badgedIcons.set(key, await drawBadge(ICONS[icon], rest.join('|')))
+					// Image work is CPU-bound: give polling and actions a turn between icons.
+					await new Promise((resolve) => setImmediate(resolve))
+				}
+			}
+			if (this.connection === connection) {
+				this._badgeMisses = new Set()
+				this.setPresetDefinitions(this.presets())
+			}
+		} catch (error) {
+			this.log('warn', `presets: could not draw icon IDs: ${error?.message || error}`)
+		} finally {
+			this._drawingBadges = false
+		}
 	},
 
 	async refreshAll() {

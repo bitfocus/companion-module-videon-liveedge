@@ -64,11 +64,17 @@ function iconStyle(
 }
 
 /** Icon with a small orange number in the top-right corner (encoder, input). */
-/** Text size of the small orange corner labels (encoder / input number, HOLD). */
+/** Text size of the small orange ID labels (encoder / input number, HOLD), when Companion draws them. */
 const BADGE_SIZE = 10
 
-function badgeStyle(icon, badge) {
-	return iconStyle(icon, badge, { alignment: 'right:top', color: ORANGE, size: BADGE_SIZE })
+/**
+ * Icon with a small orange ID centred at the top. The module draws the ID into the icon,
+ * just under its outline; until that image is ready Companion draws it as top-centred text.
+ */
+function makeBadgeStyle(self, icon, badge) {
+	const drawn = self.getBadgedIcon?.(icon, badge)
+	if (drawn) return { ...iconStyle(icon), png64: drawn }
+	return iconStyle(icon, badge, { alignment: 'center:top', color: ORANGE, size: BADGE_SIZE })
 }
 
 function textStyle(text, bgcolor = CHARCOAL, size = 'auto') {
@@ -129,6 +135,7 @@ function presetId(index, legacyId, newId) {
 module.exports = function presets() {
 	const self = this
 	const v = (variable) => `$(${self.label}:${variable})`
+	const badgeStyle = (icon, badge) => makeBadgeStyle(self, icon, badge)
 	const presets = {}
 	const state = self.STATE || {}
 

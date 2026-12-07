@@ -87,7 +87,9 @@ test('every video and audio encoder gets its own presets, the first keeping lega
 
 	assert.equal(presets.video8m.steps[0].down[0].options.encoderId, '30')
 	assert.equal(presets.video_52_8m.steps[0].down[0].options.encoderId, '52')
-	assert.equal(presets.video_52_8m.style.text, '#52')
+	// The ID is drawn into the icon (or, until that's done, shown as top-centred text).
+	const badge = presets.video_52_8m.style
+	assert.ok(badge.text === '#52' || (badge.text === '' && badge.png64 !== require('../src/icons').vbit_8))
 	assert.equal(inCategory(presets, 'Video Encoder 52 (H.265 52)').length, 7)
 	assert.equal(presets.audio_53_up.steps[0].down[0].options.encoderId, '53')
 	assert.equal(inCategory(presets, 'Audio Encoder 53 (AAC 53)').length, 6)
@@ -139,4 +141,47 @@ test('refresh uses the Videon glass logo', async (t) => {
 	const icons = require('../src/icons')
 
 	assert.equal(presets.refreshNow.style.png64, icons.refresh)
+})
+
+test('IDs are drawn into the icon, centred, below the outline with a gap', async (t) => {
+	const { instance } = await presetsFor(t)
+	await instance.drawMissingBadges()
+	const { Jimp } = require('jimp')
+	const icons = require('../src/icons')
+	const style = instance.presets().video_52_8m.style
+
+	assert.equal(style.text, '', 'Companion text is not needed once the ID is drawn')
+	const [drawn, plain] = await Promise.all(
+		[style.png64, icons.vbit_8].map((url) => Jimp.read(Buffer.from(url.split(',')[1], 'base64'))),
+	)
+	const { width, height } = drawn.bitmap
+	const scale = width / 72
+	// Pixels the ID added: orange-ish, not in the plain icon.
+	const added = []
+	for (let y = 0; y < height / 3; y++) {
+		for (let x = 0; x < width; x++) {
+			const i = (y * width + x) * 4
+			const changed = Math.abs(drawn.bitmap.data[i] - plain.bitmap.data[i]) > 40
+			if (changed && drawn.bitmap.data[i] > 200 && drawn.bitmap.data[i + 2] < 90) added.push([x, y])
+		}
+	}
+	assert.ok(added.length > 20, 'the ID is visible')
+	const xs = added.map(([x]) => x)
+	const ys = added.map(([, y]) => y)
+	const centre = (Math.min(...xs) + Math.max(...xs)) / 2
+	assert.ok(Math.abs(centre - width / 2) <= 2 * scale, `centred (centre ${centre} of ${width})`)
+	// The glass outline's inner line is 3.5 px down on a 72 px key; leave clear space below it.
+	assert.ok(Math.min(...ys) / scale >= 5.5, `top of ID at ${(Math.min(...ys) / scale).toFixed(1)} px`)
+	assert.ok(Math.max(...ys) / scale <= 16, 'the ID stays in the top band')
+})
+
+test('before an ID is drawn, Companion shows it as top-centred text', () => {
+	const { createInstance } = require('./helpers')
+	const instance = createInstance(baseConfig(1, { model: 'V2' }))
+	instance.STATE.vid_encoder_info = [{ vid_encoder_id: 77, name: 'H.264 77' }]
+	instance.getBadgedIcon = () => null
+	const style = instance.presets().video4m.style
+
+	assert.equal(style.text, '#77')
+	assert.equal(style.alignment, 'center:top')
 })
