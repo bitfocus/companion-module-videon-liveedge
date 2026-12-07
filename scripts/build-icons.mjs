@@ -195,11 +195,16 @@ const protocol = {
  * A labelled ("full") icon: the artwork is shrunk and lowered so the top-right corner
  * stays clear for the encoder / input number Companion draws there.
  */
+
 /**
- * A monitor icon: small artwork in the middle, leaving the top for a drawn label and
- * the bottom for the readout Companion writes from variables.
+ * SCTE-35 readout monitors: a small cue marker on a timeline just under the drawn label,
+ * leaving the lower 60% of the key for the readout Companion writes from variables.
  */
-const monitor = (art) => `<g transform="translate(14.4 13) scale(0.6)">${art}</g>`
+const scteReadout = (marker) =>
+	line(16, 29, 33, 29, C.grey, 3.5) +
+	line(39, 29, 56, 29, C.grey, 3.5) +
+	line(36, 25, 36, 32, marker, 2.5) +
+	triDown(36, 21.5, 8, marker)
 
 const full = (art, labelText, labelFill) =>
 	`<g transform="translate(5.8 11) scale(0.84)">${art}</g>` + label(labelText, labelFill)
@@ -243,8 +248,8 @@ const ICONS = {
 	scte_splice_60: full(glyph.scte(C.orange, true), 'SPLICE 60s'),
 	scte_cancel: full(glyph.scte(C.grey) + cancelMark, 'CANCEL'),
 	scte_decode: full(glyph.scte(C.violet), 'DECODE'),
-	scte_last_cue: monitor(glyph.scte(C.orange)),
-	scte_last_segment: monitor(glyph.scte(C.violet)),
+	scte_last_cue: scteReadout(C.orange),
+	scte_last_segment: scteReadout(C.violet),
 	// monitoring: Companion writes the reading underneath
 	mon_temp: glyph.thermometer(),
 	mon_power: glyph.bolt(),
