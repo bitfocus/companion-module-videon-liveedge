@@ -1,7 +1,11 @@
 const http = require('http')
 
 const DEFAULT_TIMEOUT_MS = 5000
+/** System and health endpoints can be slow (about 4.5 s on Node firmware 13) and are polled rarely. */
+const SLOW_TIMEOUT_MS = 15000
 const SYSTEM_API_PORT = 8091
+/** Videon Supervisor (newer firmware): system control and health on port 8080. */
+const SUPERVISOR_PORT = 8080
 const AUTH_RETRY_STATUSES = [401, 403, 404]
 
 function failed(response) {
@@ -26,6 +30,8 @@ class Max {
 		this.instance = instance
 		this.session = null
 		this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+		this.slowTimeoutMs = Math.max(this.timeoutMs, options.slowTimeoutMs ?? SLOW_TIMEOUT_MS)
+		this.supervisorPort = options.supervisorPort ?? SUPERVISOR_PORT
 		this._abortController = new AbortController()
 		this._authPromise = null
 		this.updateConfig(config)
@@ -36,9 +42,12 @@ class Max {
 		this.config = config
 		this.authRequired = Boolean(config.auth_required)
 		this.authPassword = config.auth_password
+		this.supervisorToken = String(config.supervisor_token || '').trim()
 		this.baseUrls = {
 			api: `http://${host}:${config.port}/v2`,
 			system: `http://${host}:${SYSTEM_API_PORT}/v1`,
+			supervisor: `http://${host}:${this.supervisorPort}/api/v1`,
+			supervisorHardware: `http://${host}:${this.supervisorPort}/v1`,
 			cgi: `http://${host}/cgi-bin`,
 			live: `http://${host}/live`,
 			sysMonitor: `http://${host}/cgi-bin/sys_monitor.cgi`,
@@ -55,12 +64,12 @@ class Max {
 		return this._abortController.signal.aborted
 	}
 
-	get(path) {
-		return this.request('api', path)
+	get(path, options = {}) {
+		return this.request('api', path, options)
 	}
 
 	getSystem(path) {
-		return this.request('system', path)
+		return this.request('system', path, { slow: true })
 	}
 
 	getLive(path) {
@@ -73,6 +82,20 @@ class Max {
 
 	getSystemMonitor(path = '') {
 		return this.requestSystemMonitor(path)
+	}
+
+	/** Videon Supervisor REST (`/api/v1`). Responses are `{ data, result }` envelopes. */
+	getSupervisor(path) {
+		return this.request('supervisor', path)
+	}
+
+	postSupervisor(path, body = {}) {
+		return this.request('supervisor', path, { method: 'POST', body })
+	}
+
+	/** Supervisor's hardware health (`/v1/health`), which on a Max carries SoC temperature and power. */
+	getSupervisorHardware(path) {
+		return this.request('supervisorHardware', path)
 	}
 
 	getCgi(path) {
@@ -95,14 +118,11 @@ class Max {
 	 * Run `fn(signal)` with a signal that fires on timeout or when the client is
 	 * destroyed (AbortSignal.any is not available on Node 18).
 	 */
-	async _withSignal(fn) {
+	async _withSignal(fn, timeoutMs = this.timeoutMs) {
 		const parent = this._abortController.signal
 		const controller = new AbortController()
 		const onAbort = () => controller.abort(parent.reason)
-		const timer = setTimeout(
-			() => controller.abort(new DOMException('Request timed out', 'TimeoutError')),
-			this.timeoutMs,
-		)
+		const timer = setTimeout(() => controller.abort(new DOMException('Request timed out', 'TimeoutError')), timeoutMs)
 		parent.addEventListener('abort', onAbort, { once: true })
 
 		try {
@@ -167,14 +187,17 @@ class Max {
 		}
 
 		const send = () =>
-			this._withSignal(async (signal) => {
-				const response = await fetch(url, this.buildFetchOptions(method, options.body, signal))
-				if (this.shouldRetryAuth(response.status)) {
-					await response.body?.cancel().catch(() => {})
-					return { retryAuth: true }
-				}
-				return options.binary ? this.parseBinaryResponse(response, url) : this.parseResponse(response, url)
-			})
+			this._withSignal(
+				async (signal) => {
+					const response = await fetch(url, this.buildFetchOptions(method, options.body, signal, target))
+					if (this.shouldRetryAuth(response.status)) {
+						await response.body?.cancel().catch(() => {})
+						return { retryAuth: true }
+					}
+					return options.binary ? this.parseBinaryResponse(response, url) : this.parseResponse(response, url)
+				},
+				options.slow ? this.slowTimeoutMs : this.timeoutMs,
+			)
 
 		try {
 			let result = await send()
@@ -189,12 +212,16 @@ class Max {
 		}
 	}
 
-	buildFetchOptions(method, body, signal) {
+	buildFetchOptions(method, body, signal, target = 'api') {
 		const headers = {}
 		let requestBody
 
 		if (this.session) {
 			headers.Cookie = this.session
+		}
+
+		if (this.supervisorToken && target.startsWith('supervisor')) {
+			headers.Authorization = `Bearer ${this.supervisorToken}`
 		}
 
 		if (body !== undefined && body !== null && method !== 'DELETE') {
@@ -268,7 +295,7 @@ class Max {
 						method: 'GET',
 						insecureHTTPParser: true,
 						headers: { Accept: '*/*' },
-						timeout: this.timeoutMs,
+						timeout: this.slowTimeoutMs,
 						signal: this._abortController.signal,
 					},
 					(res) => {

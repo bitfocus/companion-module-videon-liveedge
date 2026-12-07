@@ -26,6 +26,21 @@ function imageSize(feedback) {
 	return width > 0 && height > 0 ? { width, height } : { width: DEFAULT_IMAGE_SIZE, height: DEFAULT_IMAGE_SIZE }
 }
 
+/** Lets icon presets keep their artwork: the feedback then only sets colours. */
+const SHOW_TEXT_OPTION = {
+	type: 'checkbox',
+	label: 'Show status text',
+	id: 'showText',
+	default: true,
+}
+
+/** Drop the text from an advanced feedback result when the button has turned it off. */
+function applyShowText(feedback, result) {
+	if (feedback.options.showText !== false) return result
+	const { text: _text, ...colours } = result
+	return colours
+}
+
 const HW_CHANNEL_OPTION = {
 	type: 'dropdown',
 	label: 'Hardware Channel',
@@ -86,18 +101,18 @@ module.exports = {
 				type: 'advanced',
 				name: 'Input: Source and Format',
 				description: 'Shows current input source and detected resolution, with green/red signal state',
-				options: [HW_CHANNEL_OPTION],
+				options: [HW_CHANNEL_OPTION, SHOW_TEXT_OPTION],
 				callback: (feedback) => {
 					const hw = String(feedback.options.hw || '0')
 					const detected = Boolean(this.STATE?.[`in_channel_${hw}_detected`])
 					const inputType = String(this.STATE?.[`in_channel_${hw}_video_input`] || 'Unknown').trim() || 'Unknown'
 					const detectedFormat = normalizeDetectedFormat(this.STATE?.[`in_channel_${hw}_detected_format`])
 
-					return {
+					return applyShowText(feedback, {
 						text: `Input ${hw}\n${inputType}\n${detectedFormat}`,
 						color: white,
 						bgcolor: detected ? green : red,
-					}
+					})
 				},
 			},
 			InputSourceStatus: {
@@ -118,6 +133,7 @@ module.exports = {
 						id: 'targetInputValue',
 						default: 'input_sdi',
 					},
+					SHOW_TEXT_OPTION,
 				],
 				callback: (feedback) => {
 					const hw = String(feedback.options.hw || '0')
@@ -133,11 +149,11 @@ module.exports = {
 						.toUpperCase()
 					const isActive = detected && currentInputValue === expectedInputValue
 
-					return {
+					return applyShowText(feedback, {
 						text: `Input ${hw}\n${targetInputType}\n${detectedFormat}`,
 						color: white,
 						bgcolor: isActive ? green : red,
-					}
+					})
 				},
 			},
 			outStreamStatus: {
@@ -386,34 +402,40 @@ module.exports = {
 				type: 'advanced',
 				name: 'Outputs: Overall Status',
 				description: 'Shows if all output streams are Off, all Running, or in a Mixed state',
-				options: [],
-				callback: () => {
-					const trackedStreams = (this.STATE.out_streams_info || []).filter(
-						(stream) => stream.output_type !== 'thumbnail' && stream.name && stream.name.trim() !== '',
-					)
-
-					if (trackedStreams.length === 0) {
-						return { text: 'No Outputs', color: white, bgcolor: black }
-					}
-
-					const statuses = trackedStreams.map((stream) =>
-						stream.enable === false ? 'Off' : stream?.status?.message || 'Unknown',
-					)
-
-					const uniqueStatuses = [...new Set(statuses)]
-					if (uniqueStatuses.length === 1) {
-						if (uniqueStatuses[0] === 'Running') {
-							return { text: 'All Outputs Running', color: white, bgcolor: green }
-						}
-
-						if (uniqueStatuses[0] === 'Off') {
-							return { text: 'All Outputs Off', color: white, bgcolor: black }
-						}
-					}
-
-					return { text: 'Mixed State', color: white, bgcolor: orange }
+				options: [SHOW_TEXT_OPTION],
+				callback: (feedback) => {
+					const result = overallStatus()
+					return applyShowText(feedback, result)
 				},
 			},
 		})
+
+		// Overall state of the named, non-thumbnail outputs.
+		const overallStatus = () => {
+			const trackedStreams = (this.STATE.out_streams_info || []).filter(
+				(stream) => stream.output_type !== 'thumbnail' && stream.name && stream.name.trim() !== '',
+			)
+
+			if (trackedStreams.length === 0) {
+				return { text: 'No Outputs', color: white, bgcolor: black }
+			}
+
+			const statuses = trackedStreams.map((stream) =>
+				stream.enable === false ? 'Off' : stream?.status?.message || 'Unknown',
+			)
+
+			const uniqueStatuses = [...new Set(statuses)]
+			if (uniqueStatuses.length === 1) {
+				if (uniqueStatuses[0] === 'Running') {
+					return { text: 'All Outputs Running', color: white, bgcolor: green }
+				}
+
+				if (uniqueStatuses[0] === 'Off') {
+					return { text: 'All Outputs Off', color: white, bgcolor: black }
+				}
+			}
+
+			return { text: 'Mixed State', color: white, bgcolor: orange }
+		}
 	},
 }

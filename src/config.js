@@ -44,6 +44,15 @@ module.exports = {
 				],
 			},
 			{
+				type: 'textinput',
+				id: 'supervisor_token',
+				width: 12,
+				label: 'Supervisor Access Token (optional)',
+				tooltip:
+					'Only needed when sign-in is turned on in Videon Supervisor (newer firmware). Create a personal access token with the operator or admin role in the Supervisor web page and paste it here.',
+				default: '',
+			},
+			{
 				type: 'static-text',
 				id: 'info_polling',
 				width: 12,

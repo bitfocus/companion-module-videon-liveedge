@@ -46,6 +46,7 @@ function dryRun(instance) {
 			if (prop === 'post') return capture('POST')
 			if (prop === 'delete') return capture('DELETE')
 			if (prop === 'getCgi') return capture('GET cgi')
+			if (prop === 'postSupervisor') return capture('POST supervisor')
 			const value = target[prop]
 			return typeof value === 'function' ? value.bind(target) : value
 		},
@@ -82,9 +83,21 @@ async function main() {
 	instance.updateVariableDefinitions()
 	// SCTE variables only fill in after an SCTE action; some platform fields only exist on Max.
 	const expectedEmpty = new Set(
-		VARIABLE_IDS.filter((id) => id.startsWith('scte35_')).concat(
-			model === 'V0' ? ['healthInfo12vW', 'serial_number', 'ip_info'] : [],
-		),
+		VARIABLE_IDS.filter((id) => id.startsWith('scte35_')).concat([
+			...(model === 'V0' ? ['healthInfo12vW', 'serial_number', 'ip_info'] : []),
+			// Supervisor-only variables (newer firmware); health_warnings is empty when all is well.
+			...(instance.hasSupervisor()
+				? ['health_warnings']
+				: [
+						'device_type',
+						'firmware_version',
+						'system_version',
+						'health_status',
+						'health_warnings',
+						'cpu_temperature',
+						'cpu_percent',
+					]),
+		]),
 	)
 	for (const id of VARIABLE_IDS) {
 		const value = instance.variableValues[id]
@@ -191,6 +204,10 @@ async function main() {
 	const actionCases = [
 		['PollNow', {}],
 		['ResetDevice', {}],
+		['RestartApplication', { slug: 'videon-daemon' }],
+		['ResetSettings', { confirm: true }],
+		['FactoryReset', { confirm: true }],
+		['PowerOff', { confirm: true }],
 		['DecodeScte35Descriptor', { descriptorHex: '021c435545494800008e7fcf00005265c008080000000000000000340200' }],
 		['StartStream', { streamId, enableStream: false }],
 		['StartSpecificOutput', { streamId }],
@@ -244,6 +261,10 @@ async function main() {
 			}
 		}
 		const detail = [...errors.map((e) => `ERROR ${e}`), ...described].join(' | ') || 'no device writes'
+		if (errors.length === 1 && /needs Videon Supervisor firmware/.test(errors[0])) {
+			skip('action', id, 'device has no Videon Supervisor (older firmware)')
+			continue
+		}
 		if (errors.length === 1 && /has no SCTE-35 data encoder/.test(errors[0])) {
 			skip('action', `${id} ${options.scte35_type}`, `${errors[0]} (descriptor built and validated; send not testable)`)
 			continue

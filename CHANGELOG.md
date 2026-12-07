@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.4.0
+
+- Videon Supervisor support (newer Node and Max firmware, port 8080): device name, serial, MAC, device type and firmware versions come from one fast call, and health from Supervisor's sensors.
+- Node temperature now comes from the CPU package sensor, so Nodes on firmware 13 show a temperature again; a Max keeps its SoC temperature and power reading.
+- New variables: device type, firmware and system version, health status and warnings, CPU temperature and CPU load.
+- Reboot uses Supervisor where available. New actions: Restart Application (e.g. the encoder, without a reboot), Reset Settings, Factory Reset and Power Off; the last three only run when "I understand" is ticked.
+- New presets: Restart Encoder (2 s hold), Reset Settings (5 s hold), CPU load and health status monitors.
+- Optional Supervisor access token setting for units with sign-in turned on.
+- A warning names the real device type when the Model setting doesn't match it.
+- Older firmware without Supervisor keeps working through the previous endpoints.
+- A reboot or reset that the device doesn't answer (it goes down mid-request) is reported as requested, not as a failure.
+- Encoder and output actions with nothing selected say so, instead of a misleading "does not expose bitrate" error.
+
+## 2.3.0
+
+- Configurable live-thumbnail refresh interval (default: 2 seconds), plus a 4 x 3 Mosaic feedback that renders a continuous input image, horizontal left/right audio meters and a subtle internal button-grid mask.
+- Presets are built from what the device reports: every output (named or not), every video and audio encoder, and the inputs and sources each input supports (including Auto).
+- A set of SCTE-35 presets per SCTE-35 encoder: PPO Start, PPO End, Splice Insert 30 s and 60 s (no pre-roll) and Cancel. No cue presets on devices without an SCTE-35 encoder.
+- Glass-style icons on all control presets, with Videon, SRT and Zixi marks and the encoder or input number in the corner.
+- Input actions follow the inputs and sources the device reports.
+- Input and overall-status feedbacks gain a "Show status text" option.
+- Node firmware 13: system info allows 15 s (the endpoint takes about 4.5 s), and health falls back to `/v1/health` now that the sys_monitor page is gone (that firmware reports no temperature).
+
 ## 2.2.0
 
 - Presets reorganised into logical groups (Outputs, Inputs, Video/Audio Encoder, SCTE-35, Monitoring, Thumbnails, Mosaic, Device) using Bitfocus standard colours, with status feedbacks on output and input buttons.

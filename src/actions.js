@@ -47,6 +47,17 @@ const DIRECTION_OPTION = createDropdownOption('direction', 'Direction', 'increas
 	{ id: 'decrease', label: 'Decrease' },
 ])
 
+/** Safety catch for destructive device commands: off by default. */
+/** How a request ends when the device goes down mid-request. */
+const DROPPED_CONNECTION = /timed out|aborted|ECONNRESET|ECONNREFUSED|UND_ERR_SOCKET|socket hang up|fetch failed/i
+
+const CONFIRM_OPTION = {
+	type: 'checkbox',
+	id: 'confirm',
+	label: 'I understand this interrupts the device (required)',
+	default: false,
+}
+
 function parsePositiveInt(value, fallback) {
 	return Math.max(1, parseInt(value, 10) || fallback)
 }
@@ -713,6 +724,40 @@ module.exports = {
 			await this.requestActionRefresh()
 		}
 
+		/** Send a Videon Supervisor system command; `restarts` marks commands that take the device away. */
+		const supervisorCommand = async (path, label, restarts = false) => {
+			if (!this.hasSupervisor()) {
+				this.log('error', `${label}: needs Videon Supervisor firmware, which this device does not report`)
+				return
+			}
+			reportRestart(await this.api().postSupervisor(path), label, restarts)
+		}
+
+		/**
+		 * Log the outcome of a device command. A unit that reboots often drops the request
+		 * without answering, so for restarting commands a timeout or dropped connection
+		 * means the command was taken, not that it failed.
+		 */
+		const reportRestart = (result, label, restarts) => {
+			const droppedWhileRestarting = restarts && DROPPED_CONNECTION.test(String(result.response))
+			if (result.status !== 'success' && !droppedWhileRestarting) {
+				this.log('error', `${label} failed: ${result.response}`)
+				return
+			}
+			this.log(
+				'info',
+				droppedWhileRestarting ? `${label} requested (device stopped answering as it restarts)` : `${label} requested`,
+			)
+			if (restarts) this.updateStatus(InstanceStatus.Connecting, `${label} requested`)
+		}
+
+		/** Destructive commands only run when the button's "I understand" box is ticked. */
+		const confirmed = (event, label) => {
+			if (event.options.confirm === true) return true
+			this.log('warn', `${label} not sent: tick "I understand" in the action to enable it`)
+			return false
+		}
+
 		const actions = {
 			PollNow: {
 				name: 'Device: Refresh Now',
@@ -725,17 +770,66 @@ module.exports = {
 			},
 			ResetDevice: {
 				name: 'Device: Reboot',
-				description: 'Reboot the device through /cgi-bin/reboot.cgi',
+				description: 'Reboot the device. All outputs stop until it is back (about a minute).',
 				options: [],
 				callback: async () => {
-					const result = await this.api().getCgi('/reboot.cgi')
-					if (result.status !== 'success') {
-						this.log('error', `Failed to reboot device: ${result.response}`)
-						return
-					}
-
-					this.updateStatus(InstanceStatus.Connecting, 'Device reboot requested')
-					this.log('info', 'Device reboot requested')
+					// Videon Supervisor on newer firmware; the reboot CGI on older units.
+					const result = this.hasSupervisor()
+						? await this.api().postSupervisor('/host/reboot')
+						: await this.api().getCgi('/reboot.cgi')
+					reportRestart(result, 'Device reboot', true)
+				},
+			},
+			RestartApplication: {
+				name: 'Device: Restart Application',
+				description:
+					'Restart one application without rebooting, e.g. videon-daemon (the encoder). Needs Videon Supervisor firmware.',
+				options: [
+					{
+						type: 'dropdown',
+						id: 'slug',
+						label: 'Application',
+						default: 'videon-daemon',
+						choices: (this.STATE.supervisor_apps?.length ? this.STATE.supervisor_apps : ['videon-daemon']).map(
+							(slug) => ({ id: slug, label: slug === 'videon-daemon' ? 'videon-daemon (encoder)' : slug }),
+						),
+						allowCustom: true,
+					},
+				],
+				callback: async (event) => {
+					const slug = String(event.options.slug || '').trim()
+					if (!slug) return
+					await supervisorCommand(`/applications/${encodeURIComponent(slug)}/restart`, `Restart ${slug}`)
+				},
+			},
+			ResetSettings: {
+				name: 'Device: Reset Settings',
+				description:
+					'Clear all streaming settings and reboot. Keeps the device name and network. Needs Videon Supervisor firmware.',
+				options: [CONFIRM_OPTION],
+				callback: async (event) => {
+					if (!confirmed(event, 'Reset settings')) return
+					await supervisorCommand('/host/reset-settings', 'Reset settings', true)
+				},
+			},
+			FactoryReset: {
+				name: 'Device: Factory Reset',
+				description:
+					'Erase everything, including network, users and credentials, and reboot. Needs Videon Supervisor firmware.',
+				options: [CONFIRM_OPTION],
+				callback: async (event) => {
+					if (!confirmed(event, 'Factory reset')) return
+					await supervisorCommand('/host/factoryreset', 'Factory reset', true)
+				},
+			},
+			PowerOff: {
+				name: 'Device: Power Off',
+				description:
+					'Shut the device down. It stays off until power is cycled on site. Needs Videon Supervisor firmware.',
+				options: [CONFIRM_OPTION],
+				callback: async (event) => {
+					if (!confirmed(event, 'Power off')) return
+					await supervisorCommand('/host/poweroff', 'Power off', true)
 				},
 			},
 			DecodeScte35Descriptor: {
@@ -851,7 +945,7 @@ module.exports = {
 			},
 		}
 
-		for (const hwChannel of [0, 1]) {
+		for (const hwChannel of this.getInputHardwareChannels()) {
 			if (this.getInputTypeChoices(hwChannel).length > 0) {
 				actions[`SetInputSource${hwChannel}`] = createSetInputAction(hwChannel)
 				actions[`ToggleInputSource${hwChannel}`] = createToggleInputAction(hwChannel)

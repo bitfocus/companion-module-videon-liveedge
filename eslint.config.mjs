@@ -11,8 +11,12 @@ export default [
 		languageOptions: { sourceType: 'commonjs' },
 	},
 	{
+		files: ['**/*.mjs'],
+		languageOptions: { sourceType: 'module' },
+	},
+	{
 		// Tests and the live-check tool are developer utilities, not shipped code.
-		files: ['test/**/*.js', 'testing/**/*.js'],
-		rules: { 'n/no-unpublished-require': 'off', 'n/no-process-exit': 'off' },
+		files: ['test/**/*.js', 'testing/**/*.js', 'scripts/**/*.mjs'],
+		rules: { 'n/no-unpublished-require': 'off', 'n/no-unpublished-import': 'off', 'n/no-process-exit': 'off' },
 	},
 ]

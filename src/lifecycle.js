@@ -13,6 +13,10 @@ module.exports = {
 		this._reconnectDelayMs = 0
 		this._lastVariableValues = null
 		this._definitionSignature = undefined
+		this._supervisor = undefined
+		this._supervisorCheckedAt = 0
+		this._supervisorAuthWarned = false
+		this._typeWarning = undefined
 		this.resetThumbnailCache()
 	},
 

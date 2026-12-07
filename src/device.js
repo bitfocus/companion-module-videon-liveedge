@@ -1,9 +1,11 @@
 const crypto = require('crypto')
 const { isDeepStrictEqual } = require('util')
 const { INPUT_TYPE_LABELS, MODEL_CAPABILITIES, DEFAULT_MODEL, UPDATE_SKIPPED } = require('./constants')
-const { cropToPng64, normalizeMeterLevel, renderContained, renderMosaic } = require('./image')
+const { cropMosaicTileToPng64, normalizeMeterLevel, renderContained, renderMosaic } = require('./image')
 
 const NOT_CONNECTED = { status: 'failed', response: 'Not connected' }
+/** How often to look again for Videon Supervisor on a device that didn't have it (e.g. after a firmware update). */
+const SUPERVISOR_RECHECK_MS = 10 * 60 * 1000
 
 function safeJsonString(value) {
 	if (value === undefined) return ''
@@ -99,6 +101,16 @@ function describeScte35Encoders(encoders) {
 	return encoders.map((encoder) => `${encoder.data_encoder_id} on input ${encoder.in_channel_id}`).join(', ')
 }
 
+function isBlankId(id) {
+	return id === undefined || id === null || String(id).trim() === ''
+}
+
+/** Without an id the request would hit the list endpoint and fail with a confusing message. */
+const NOTHING_SELECTED = (what) => ({
+	status: 'failed',
+	response: `no ${what} selected (the device may have none configured)`,
+})
+
 function choicesFrom(items, idKey, fallbackLabel) {
 	return (items || []).map((item) => ({
 		id: String(item[idKey]),
@@ -117,6 +129,9 @@ module.exports = {
 				getLiveBinary: async () => NOT_CONNECTED,
 				getSystemMonitor: async () => NOT_CONNECTED,
 				getCgi: async () => NOT_CONNECTED,
+				getSupervisor: async () => NOT_CONNECTED,
+				postSupervisor: async () => NOT_CONNECTED,
+				getSupervisorHardware: async () => NOT_CONNECTED,
 				put: async () => NOT_CONNECTED,
 				post: async () => NOT_CONNECTED,
 				delete: async () => NOT_CONNECTED,
@@ -128,9 +143,30 @@ module.exports = {
 		return MODEL_CAPABILITIES[model] || MODEL_CAPABILITIES[DEFAULT_MODEL]
 	},
 
-	getInputTypeChoices(hwChannel) {
+	/**
+	 * Hardware inputs to offer actions and presets for: the ones the device reports, or
+	 * the Model's inputs until the device has been read.
+	 */
+	getInputHardwareChannels() {
+		const discovered = this.STATE.in_channel_hw
+		if (Array.isArray(discovered) && discovered.length > 0) return discovered
+
 		const capabilities = this.getModelCapabilities(this.config?.model)
-		const supportedTypes = capabilities.inputTypesByHardware?.[hwChannel] || []
+		return Object.keys(capabilities.inputTypesByHardware || {}).map(Number)
+	},
+
+	/** Sources an input supports: as reported by the device, else (older firmware) from the Model. */
+	getInputTypeChoices(hwChannel) {
+		const reported = this.STATE[`in_channel_${hwChannel}_sources`]
+		const discovered = this.STATE.in_channel_hw
+		let supportedTypes
+		if (Array.isArray(reported) && reported.length > 0) {
+			supportedTypes = reported
+		} else if (Array.isArray(discovered) && discovered.length > 0 && !discovered.includes(hwChannel)) {
+			supportedTypes = [] // the device has no such input
+		} else {
+			supportedTypes = this.getModelCapabilities(this.config?.model).inputTypesByHardware?.[hwChannel] || []
+		}
 
 		return supportedTypes.map((id) => ({
 			id,
@@ -351,7 +387,19 @@ module.exports = {
 
 		return this._cachedRender(`${mosaicKey}:tile:${safeRow}:${safeCol}`, revision, async () => {
 			const image = await mosaic
-			return image ? cropToPng64(image, safeCol * width, safeRow * height, width, height) : null
+			return image
+				? cropMosaicTileToPng64(
+						image,
+						safeCol * width,
+						safeRow * height,
+						width,
+						height,
+						safeRow,
+						safeCol,
+						totalRows,
+						totalCols,
+					)
+				: null
 		})
 	},
 
@@ -385,10 +433,12 @@ module.exports = {
 		const details = await fetchDetails(api, channelIds, (id) => `/in_channels/${id}`)
 
 		this.STATE.in_channel_ids = channelIds
+		const hwChannels = []
 
 		for (const detail of details) {
 			const hwChannel = detail?.input_type?.hardware?.hw_channel
 			if (hwChannel === undefined) continue
+			hwChannels.push(hwChannel)
 
 			const detectedFormat = detail?.video_input?.detected_format?.value || 'FORMAT_UNDEFINED'
 			this.STATE[`in_channel_${hwChannel}_info`] = detail
@@ -396,6 +446,12 @@ module.exports = {
 			this.STATE[`in_channel_${hwChannel}_detected_format`] = detectedFormat
 			this.STATE[`in_channel_${hwChannel}_detected`] = detectedFormat !== 'FORMAT_UNDEFINED'
 			this.STATE[`in_channel_${hwChannel}_ID`] = detail?.in_channel_id
+			const sources = detail?.video_input?.possible_values
+			if (Array.isArray(sources)) this.STATE[`in_channel_${hwChannel}_sources`] = sources
+		}
+
+		if (details.length === channelIds.length) {
+			this.STATE.in_channel_hw = hwChannels.sort((a, b) => a - b)
 		}
 
 		return { status: 'success', response: details }
@@ -420,8 +476,100 @@ module.exports = {
 		return { status: 'success' }
 	},
 
+	/** True once the device has answered on the Videon Supervisor API (newer firmware). */
+	hasSupervisor() {
+		return this._supervisor === true
+	},
+
+	/**
+	 * System info from Videon Supervisor: identity, versions, health and temperatures.
+	 * Returns false when the device has no Supervisor (older firmware), so the caller
+	 * can use the legacy endpoints instead.
+	 */
+	async refreshSupervisorInfo(api) {
+		const now = Date.now()
+		if (this._supervisor === false && now - (this._supervisorCheckedAt || 0) < SUPERVISOR_RECHECK_MS) return false
+
+		const info = await api.getSupervisor('/platform/info')
+		this._supervisorCheckedAt = now
+		if (info.status !== 'success' || !info.response?.data?.platform_info) {
+			if (/\b401\b|\b403\b/.test(String(info.response)) && !this._supervisorAuthWarned) {
+				this._supervisorAuthWarned = true
+				this.log(
+					'warn',
+					'Videon Supervisor needs an access token: set Supervisor Access Token in the connection settings.',
+				)
+			}
+			this._supervisor = false
+			return false
+		}
+
+		if (this._supervisor !== true) this.log('info', 'Using Videon Supervisor for system info and control')
+		this._supervisor = true
+		const platform = info.response.data.platform_info
+		const identity = platform.identity || {}
+		const isMax = /max/i.test(identity.device_type || '')
+
+		const [instrumentation, health, applications, hardware] = await Promise.all([
+			api.getSupervisor('/host/instrumentation'),
+			api.getSupervisor('/health'),
+			api.getSupervisor('/applications'),
+			isMax ? api.getSupervisorHardware('/health') : undefined,
+		])
+
+		this.STATE.platform_info = safeJsonString(platform)
+		this.STATE.device_name = identity.device_name || ''
+		this.STATE.serial_number = identity.serial_number || ''
+		this.STATE.mac_address = identity.mac_address || ''
+		this.STATE.device_type = identity.device_type || ''
+		this.STATE.firmware_version = platform.versions?.daemon_version || ''
+		this.STATE.system_version = platform.versions?.system_version_label || platform.versions?.system_version || ''
+		if (platform.network) this.STATE.ip_info = safeJsonString(platform.network)
+
+		const readings = instrumentation?.response?.data?.snapshot?.readings || []
+		const reading = (id) => readings.find((entry) => entry.id === id)?.value
+		const temperatures = Object.fromEntries(
+			readings.filter((entry) => entry.kind === 'temperature').map((entry) => [entry.label, entry.value]),
+		)
+		this.STATE.cpu_temperature = formatFixed(reading('cpu.total.temperature'))
+		this.STATE.cpu_percent = formatFixed(reading('cpu.total.utilization'))
+
+		const status = health?.response?.data || {}
+		this.STATE.health_status = status.status || ''
+		this.STATE.health_warnings = (status.warnings || []).join(', ')
+
+		// Max hardware health has the SoC temperature and 12 V power; a Node reports its CPU package.
+		const hw = hardware?.status === 'success' && typeof hardware.response === 'object' ? hardware.response : {}
+		this.STATE.healthInfoSomTemp = formatFixed(hw.som_temp_c ?? reading('cpu.total.temperature'))
+		if (hw['12v_w'] !== undefined) this.STATE.healthInfo12vW = formatFixed(hw['12v_w'])
+		this.STATE.health_info = safeJsonString({ status: status.status, warnings: status.warnings, temperatures, ...hw })
+
+		const apps = applications?.response?.data
+		const list = Array.isArray(apps) ? apps : apps?.applications
+		if (Array.isArray(list)) this.STATE.supervisor_apps = list.map((app) => app.slug).filter(Boolean)
+
+		this.warnOnDeviceTypeMismatch(identity.device_type)
+		return true
+	},
+
+	/** The Supervisor reports the real product, so a wrong Model setting can be named precisely. */
+	warnOnDeviceTypeMismatch(deviceType) {
+		const configuredMax = this.getModelCapabilities(this.config?.model).platformSource === 'platformApi'
+		const isMax = /max/i.test(deviceType || '')
+		const key = `${deviceType}:${this.config?.model}`
+		if (deviceType && configuredMax !== isMax && this._typeWarning !== key) {
+			this._typeWarning = key
+			this.log(
+				'warn',
+				`Device is a ${deviceType} but Model is set to ${configuredMax ? 'Max' : 'Node'}; please update the Model.`,
+			)
+		}
+	},
+
 	async refreshSystemInfo() {
 		const api = this.api()
+		if (await this.refreshSupervisorInfo(api)) return
+
 		const capabilities = this.getModelCapabilities(this.config?.model)
 
 		const healthRequest =
@@ -435,20 +583,22 @@ module.exports = {
 			capabilities.platformSource === 'platformApi'
 				? [api.getSystem('/platform'), api.getSystem('/network-interfaces')]
 				: capabilities.platformSource === 'legacySystem'
-					? [api.get('/system')]
+					? [api.get('/system', { slow: true })]
 					: []
 
-		const [healthResponse, platformResponse, networkResponse] = await Promise.all([healthRequest, ...platformRequests])
+		let [healthResponse, platformResponse, networkResponse] = await Promise.all([healthRequest, ...platformRequests])
+
+		// Node firmware 13 dropped the sys_monitor CGI in favour of the Max-style /v1/health.
+		if (capabilities.healthSource === 'sysMonit' && /\b404\b/.test(String(healthResponse?.response))) {
+			healthResponse = await api.getSystem('/health')
+		}
 
 		if (healthResponse?.status === 'success' && healthResponse.response) {
 			const info = healthResponse.response
 			this.STATE.health_info = safeJsonString(info)
-			if (capabilities.healthSource === 'systemApi') {
-				this.STATE.healthInfoSomTemp = formatFixed(info.som_temp_c)
-				this.STATE.healthInfo12vW = formatFixed(info['12v_w'])
-			} else {
-				this.STATE.healthInfoSomTemp = formatFixed(info['pm8994_tz_temp(C)'])
-			}
+			const temperature = info.som_temp_c ?? info['pm8994_tz_temp(C)']
+			if (temperature !== undefined) this.STATE.healthInfoSomTemp = formatFixed(temperature)
+			if (info['12v_w'] !== undefined) this.STATE.healthInfo12vW = formatFixed(info['12v_w'])
 		}
 
 		if (platformResponse?.status === 'success' && platformResponse.response) {
@@ -534,14 +684,17 @@ module.exports = {
 	},
 
 	updateOutStream(streamId, mutator) {
+		if (isBlankId(streamId)) return Promise.resolve(NOTHING_SELECTED('output'))
 		return this.updateResource(`/out_streams/${streamId}`, `output stream ${streamId}`, mutator)
 	},
 
 	updateVideoEncoder(encoderId, mutator) {
+		if (isBlankId(encoderId)) return Promise.resolve(NOTHING_SELECTED('video encoder'))
 		return this.updateResource(`/encoders/vid_encoders/${encoderId}`, `video encoder ${encoderId}`, mutator)
 	},
 
 	updateAudioEncoder(encoderId, mutator) {
+		if (isBlankId(encoderId)) return Promise.resolve(NOTHING_SELECTED('audio encoder'))
 		return this.updateResource(`/encoders/aud_encoders/${encoderId}`, `audio encoder ${encoderId}`, mutator)
 	},
 
@@ -604,9 +757,11 @@ module.exports = {
 		const signature = JSON.stringify({
 			streams: this.getOutStreamChoices(),
 			inputs: this.getInputChoices(),
+			inputSources: this.getInputHardwareChannels().map((hw) => [hw, this.getInputTypeChoices(hw)]),
 			videoEncoders: this.getVideoEncoderChoices(),
 			audioEncoders: this.getAudioEncoderChoices(),
 			scte35Encoders: this.getScte35EncoderChoices(),
+			supervisor: this.hasSupervisor() ? this.STATE.supervisor_apps || [] : false,
 			model: this.config?.model,
 		})
 

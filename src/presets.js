@@ -1,20 +1,14 @@
 const { combineRgb } = require('@companion-module/base')
+const ICONS = require('./icons')
 
-// Bitfocus standard preset colours (API 1.x presets guide).
+// Videon palette, plus Bitfocus standard status colours (API 1.x presets guide).
 const WHITE = combineRgb(255, 255, 255)
 const BLACK = combineRgb(0, 0, 0)
+const CHARCOAL = combineRgb(36, 34, 42) // Videon background
+const ORANGE = combineRgb(255, 105, 0) // Videon accent: encoder and input numbers
 const RED = combineRgb(255, 0, 0) // stop / error
-const GREEN = combineRgb(0, 204, 0) // start / running
-const YELLOW = combineRgb(255, 255, 0) // pending / wait
-const BLUE = combineRgb(0, 51, 204)
-const PURPLE = combineRgb(255, 0, 255) // test / needs configuring after placing
-const GREY = combineRgb(51, 51, 51) // neutral monitors
-
-const INPUT_SOURCES = [
-	{ value: 'input_sdi', label: 'SDI' },
-	{ value: 'input_hdmi', label: 'HDMI' },
-	{ value: 'input_tpg', label: 'TPG' },
-]
+const GREEN = combineRgb(0, 204, 0) // running
+const YELLOW = combineRgb(255, 255, 0) // pending
 
 const LEGACY_SCTE_START = '021c435545494800008e7fcf00005265c008080000000000000000340200'
 const LEGACY_SCTE_END = '0217435545494800008E7F9F08080000000000000000350200'
@@ -34,33 +28,77 @@ const PPO_DEFAULTS = {
 	segment_num: '2',
 	segments_expected: '0',
 	preroll_val: '0',
-	scte35_encoder_id: 'auto',
 }
 
-function firstId(ids) {
-	const id = ids?.[0]
-	return id === undefined || id === null ? '' : String(id)
+const SOURCE_ICONS = { input_sdi: 'src_sdi', input_hdmi: 'src_hdmi', input_tpg: 'src_tpg', input_auto: 'src_auto' }
+
+const OUTPUT_ICONS = {
+	srt: 'out_srt',
+	zixi: 'out_zixi',
+	rtmp: 'out_rtmp',
+	rtsp: 'out_rtsp',
+	whip: 'out_whip',
+	http_push: 'out_http',
+	unicast: 'out_udp',
+	multicast: 'out_udp',
+	socket: 'out_udp',
+	file_record: 'out_rec',
 }
 
-function style(text, bgcolor, color = WHITE, size = 'auto') {
-	return { text, size, color, bgcolor }
+/** Button style with an icon. `text` sits at `alignment`, over the icon's free space. */
+function iconStyle(
+	icon,
+	text = '',
+	{ alignment = 'center:bottom', size = '14', color = WHITE, bgcolor = CHARCOAL } = {},
+) {
+	return {
+		text,
+		size,
+		color,
+		bgcolor,
+		alignment,
+		png64: ICONS[icon],
+		pngalignment: 'center:center',
+		show_topbar: false,
+	}
+}
+
+/** Icon with a small orange number in the top-right corner (encoder, input). */
+function badgeStyle(icon, badge) {
+	return iconStyle(icon, badge, { alignment: 'right:top', color: ORANGE })
+}
+
+function textStyle(text, bgcolor = CHARCOAL, size = 'auto') {
+	return { text, size, color: WHITE, bgcolor }
 }
 
 /** A button running `actionId` on press, with optional feedbacks. */
-function actionButton(category, name, buttonStyle, actionId, options = {}, feedbacks = []) {
+function actionButton(category, name, style, actionId, options = {}, feedbacks = []) {
 	return {
 		type: 'button',
 		category,
 		name,
-		style: buttonStyle,
+		style,
 		steps: [{ down: [{ actionId, options }], up: [] }],
 		feedbacks,
 	}
 }
 
+/** A button that only runs `actionId` after being held for `holdMs`. */
+function holdButton(category, name, style, holdMs, actionId, options = {}) {
+	return {
+		type: 'button',
+		category,
+		name,
+		style,
+		steps: [{ down: [], up: [], [holdMs]: { options: { runWhileHeld: true }, actions: [{ actionId, options }] } }],
+		feedbacks: [],
+	}
+}
+
 /** A display-only button. */
-function monitorButton(category, name, buttonStyle, feedbacks = []) {
-	return { type: 'button', category, name, style: buttonStyle, steps: [], feedbacks }
+function monitorButton(category, name, style, feedbacks = []) {
+	return { type: 'button', category, name, style, steps: [], feedbacks }
 }
 
 function note(category, text) {
@@ -70,247 +108,269 @@ function note(category, text) {
 /** Running = green, pending = yellow, error = red; otherwise the base (stopped) style. */
 function outputStatusFeedbacks(streamId) {
 	return [
-		{
-			feedbackId: 'outStreamStatus',
-			options: { status: 'Running', streamId },
-			style: { bgcolor: GREEN, color: WHITE },
-		},
-		{
-			feedbackId: 'outStreamStatus',
-			options: { status: 'Pending', streamId },
-			style: { bgcolor: YELLOW, color: BLACK },
-		},
-		{ feedbackId: 'OutputError', options: { streamId }, style: { bgcolor: RED, color: WHITE } },
+		{ feedbackId: 'outStreamStatus', options: { status: 'Running', streamId }, style: { bgcolor: GREEN } },
+		{ feedbackId: 'outStreamStatus', options: { status: 'Pending', streamId }, style: { bgcolor: YELLOW } },
+		{ feedbackId: 'OutputError', options: { streamId }, style: { bgcolor: RED } },
 	]
 }
 
+/** First listed resource keeps the pre-2.3 preset id so Companion 5 "Linked" buttons stay linked. */
+function presetId(index, legacyId, newId) {
+	return index === 0 ? legacyId : newId
+}
+
 /**
- * Preset definitions, regenerated whenever discovered outputs, inputs or encoders change.
- * Preset ids are kept stable: Companion 5 "Linked" buttons follow their preset id.
+ * Preset definitions, built from what the device reports and regenerated whenever its
+ * outputs, inputs or encoders change.
  */
 module.exports = function presets() {
 	const self = this
 	const v = (variable) => `$(${self.label}:${variable})`
 	const presets = {}
+	const state = self.STATE || {}
 
-	const outputs = (self.STATE?.out_streams_info || []).filter(
-		(stream) => stream.output_type !== 'thumbnail' && stream.name && stream.name.trim() !== '',
-	)
-	const firstVideoEncoderId = firstId(self.STATE?.vid_encoder_ids)
-	const firstAudioEncoderId = firstId(self.STATE?.aud_encoder_ids)
-	const firstInputId = firstId(self.STATE?.in_channel_ids)
+	const outputs = (state.out_streams_info || [])
+		.filter((stream) => stream.output_type !== 'thumbnail')
+		.map((stream) => ({
+			...stream,
+			id: String(stream.out_stream_id),
+			label: stream.name && stream.name.trim() !== '' ? stream.name.trim() : `Output ${stream.out_stream_id}`,
+		}))
+	const inputs = self.getInputHardwareChannels()
 	const liveInputs = [...new Set([0, ...self.getLiveInputs().map((input) => input.hw)])]
+	const videoEncoders = state.vid_encoder_info || []
+	const audioEncoders = state.aud_encoder_info || []
+	const scteEncoders = (state.data_encoder_info || []).filter((encoder) => encoder.codec === 'scte35')
 	const isMax = self.getModelCapabilities(self.config?.model).platformSource === 'platformApi'
 
 	// ---- Outputs -------------------------------------------------------------------------
 	const OUTPUTS = 'Outputs'
 	presets.outputs_note = note(
 		OUTPUTS,
-		'One toggle per named output: green running, yellow starting, red error. Thumbnail outputs are not listed.',
+		'One toggle per output: green running, yellow starting, red error. Thumbnail outputs are not listed.',
 	)
-	for (const stream of outputs.slice(0, 8)) {
-		const streamId = String(stream.out_stream_id)
-		presets[`toggle_output_${streamId}`] = actionButton(
+	for (const output of outputs) {
+		presets[`toggle_output_${output.id}`] = actionButton(
 			OUTPUTS,
-			`Toggle ${stream.name}`,
-			style(stream.name, GREY),
+			`Toggle ${output.label}`,
+			iconStyle(OUTPUT_ICONS[output.output_type] || 'out_generic', output.label),
 			'ToggleSpecificOutput',
-			{ streamId },
-			outputStatusFeedbacks(streamId),
+			{ streamId: output.id },
+			outputStatusFeedbacks(output.id),
 		)
 	}
-	presets.enableAllOutputs = actionButton(OUTPUTS, 'Start All Outputs', style('START\\nALL', GREEN), 'SetAllOutputs', {
+	presets.enableAllOutputs = actionButton(OUTPUTS, 'Start All Outputs', iconStyle('all_start'), 'SetAllOutputs', {
 		enableAll: true,
 	})
-	presets.disableAllOutputs = actionButton(OUTPUTS, 'Stop All Outputs', style('STOP\\nALL', RED), 'SetAllOutputs', {
+	presets.disableAllOutputs = actionButton(OUTPUTS, 'Stop All Outputs', iconStyle('all_stop'), 'SetAllOutputs', {
 		enableAll: false,
 	})
-	presets.deviceOverallStatus = monitorButton(OUTPUTS, 'Overall Output Status', style('Outputs', GREY), [
-		{ feedbackId: 'DeviceStreamStatus', options: {} },
+	presets.deviceOverallStatus = monitorButton(OUTPUTS, 'Overall Output Status', iconStyle('mon_outputs', 'OUTPUTS'), [
+		{ feedbackId: 'DeviceStreamStatus', options: { showText: false } },
 	])
 
 	const OUTPUT_START_STOP = 'Outputs: Start / Stop'
-	for (const stream of outputs.slice(0, 8)) {
-		const streamId = String(stream.out_stream_id)
-		const safeName = stream.name.replace(/[^a-z0-9]+/gi, '_').replace(/^_+|_+$/g, '')
-		presets[`start_output_${safeName}_${streamId}`] = actionButton(
+	for (const output of outputs) {
+		const safeName = output.label.replace(/[^a-z0-9]+/gi, '_').replace(/^_+|_+$/g, '')
+		const icon = OUTPUT_ICONS[output.output_type] || 'out_generic'
+		presets[`start_output_${safeName}_${output.id}`] = actionButton(
 			OUTPUT_START_STOP,
-			`Start ${stream.name}`,
-			style(`START\\n${stream.name}`, GREY),
+			`Start ${output.label}`,
+			iconStyle(icon, output.label),
 			'StartSpecificOutput',
-			{ streamId },
-			[{ feedbackId: 'outStreamStatus', options: { status: 'Running', streamId }, style: { bgcolor: GREEN } }],
+			{ streamId: output.id },
+			[
+				{
+					feedbackId: 'outStreamStatus',
+					options: { status: 'Running', streamId: output.id },
+					style: { bgcolor: GREEN },
+				},
+			],
 		)
-		presets[`stop_output_${safeName}_${streamId}`] = actionButton(
+		presets[`stop_output_${safeName}_${output.id}`] = actionButton(
 			OUTPUT_START_STOP,
-			`Stop ${stream.name}`,
-			style(`STOP\\n${stream.name}`, GREY),
+			`Stop ${output.label}`,
+			iconStyle(icon, output.label),
 			'StopSpecificOutput',
-			{ streamId },
-			[{ feedbackId: 'outStreamStatus', options: { status: 'Off', streamId }, style: { bgcolor: RED } }],
+			{ streamId: output.id },
+			[{ feedbackId: 'outStreamStatus', options: { status: 'Off', streamId: output.id }, style: { bgcolor: RED } }],
 		)
 	}
 
 	// ---- Inputs --------------------------------------------------------------------------
 	const INPUTS = 'Inputs'
-	for (const hw of [0, 1]) {
-		const supported = self.getInputTypeChoices(hw)
-		if (supported.length === 0) continue
-		const supportedIds = new Set(supported.map((choice) => choice.id))
+	for (const hw of inputs) {
+		const sources = self.getInputTypeChoices(hw)
+		if (sources.length === 0) continue
 
 		presets[`input_signal_${hw}`] = monitorButton(
 			INPUTS,
 			`Input ${hw} Signal`,
-			style(`IN ${hw}\\n${v(`in_channel_${hw}_detected_format`)}`, RED, WHITE, '14'),
+			iconStyle('input_signal', `IN ${hw}\\n${v(`in_channel_${hw}_detected_format`)}`, { size: '7', bgcolor: RED }),
 			[{ feedbackId: 'InputDetected', options: { hw: String(hw) } }],
 		)
 
-		for (const source of INPUT_SOURCES) {
-			if (!supportedIds.has(source.value)) continue
-			const key = `set_input_${hw}_${source.value.replace(/[^a-z0-9]+/gi, '_')}`
-			presets[key] = actionButton(
+		for (const source of sources) {
+			presets[`set_input_${hw}_${source.id.replace(/[^a-z0-9]+/gi, '_')}`] = actionButton(
 				INPUTS,
 				`Input ${hw}: Select ${source.label}`,
-				style(`IN ${hw}\\n${source.label}`, GREY),
+				SOURCE_ICONS[source.id]
+					? badgeStyle(SOURCE_ICONS[source.id], `IN ${hw}`)
+					: textStyle(`IN ${hw}\\n${source.label}`),
 				`SetInputSource${hw}`,
-				{ enableInputChange: true, inputType: source.value },
+				{ enableInputChange: true, inputType: source.id },
 				[
 					{
 						feedbackId: 'InputSourceStatus',
-						options: { hw: String(hw), targetInputType: source.label, targetInputValue: source.value },
+						options: { hw: String(hw), targetInputType: source.label, targetInputValue: source.id, showText: false },
 					},
 				],
 			)
 		}
 
-		if (supported.length > 1) {
+		if (sources.length > 1) {
 			presets[`toggle_input_${hw}`] = actionButton(
 				INPUTS,
-				`Input ${hw}: Cycle Source (${supported.map((choice) => choice.label).join(' > ')})`,
-				style(`IN ${hw}\\nCYCLE`, GREY),
+				`Input ${hw}: Cycle Source (${sources.map((source) => source.label).join(' > ')})`,
+				iconStyle('src_cycle', `IN ${hw} · ${v(`in_channel_${hw}_video_input`)}`),
 				`ToggleInputSource${hw}`,
 				{},
-				[{ feedbackId: 'InputToggleStatus', options: { hw: String(hw) } }],
+				[{ feedbackId: 'InputToggleStatus', options: { hw: String(hw), showText: false } }],
 			)
 		}
 	}
 
 	// ---- Encoders ------------------------------------------------------------------------
-	if (firstVideoEncoderId) {
-		const VIDEO = 'Video Encoder'
+	videoEncoders.forEach((encoder, index) => {
+		const encoderId = String(encoder.vid_encoder_id)
+		const category = `Video Encoder ${encoderId}${encoder.name ? ` (${encoder.name})` : ''}`
+		const badge = `#${encoderId}`
 		for (const mbps of [4, 6, 8, 10, 12]) {
-			presets[`video${mbps}m`] = actionButton(
-				VIDEO,
-				`Video Bitrate ${mbps} Mbps`,
-				style(`VIDEO\\n${mbps} Mbps`, BLUE),
+			presets[presetId(index, `video${mbps}m`, `video_${encoderId}_${mbps}m`)] = actionButton(
+				category,
+				`Video ${encoderId}: ${mbps} Mbps`,
+				badgeStyle(`vbit_${mbps}`, badge),
 				'SetVideoEncoderBitrate',
-				{ encoderId: firstVideoEncoderId, bitrateKbps: String(mbps * 1000) },
+				{ encoderId, bitrateKbps: String(mbps * 1000) },
 			)
 		}
-		presets.videoBumpUp = actionButton(
-			VIDEO,
-			'Video Bitrate +1 Mbps',
-			style('VIDEO\\n+1 Mbps', GREY),
+		presets[presetId(index, 'videoBumpUp', `video_${encoderId}_up`)] = actionButton(
+			category,
+			`Video ${encoderId}: +1 Mbps`,
+			badgeStyle('vbit_up', badge),
 			'AdjustVideoEncoderBitrate',
-			{ encoderId: firstVideoEncoderId, direction: 'increase', stepKbps: '1000' },
+			{ encoderId, direction: 'increase', stepKbps: '1000' },
 		)
-		presets.videoBumpDown = actionButton(
-			VIDEO,
-			'Video Bitrate -1 Mbps',
-			style('VIDEO\\n-1 Mbps', GREY),
+		presets[presetId(index, 'videoBumpDown', `video_${encoderId}_down`)] = actionButton(
+			category,
+			`Video ${encoderId}: -1 Mbps`,
+			badgeStyle('vbit_down', badge),
 			'AdjustVideoEncoderBitrate',
-			{ encoderId: firstVideoEncoderId, direction: 'decrease', stepKbps: '1000' },
+			{ encoderId, direction: 'decrease', stepKbps: '1000' },
 		)
-	}
+	})
 
-	if (firstAudioEncoderId) {
-		const AUDIO = 'Audio Encoder'
+	audioEncoders.forEach((encoder, index) => {
+		const encoderId = String(encoder.aud_encoder_id)
+		const category = `Audio Encoder ${encoderId}${encoder.name ? ` (${encoder.name})` : ''}`
+		const badge = `#${encoderId}`
 		for (const kbps of [96, 128, 192, 256]) {
-			presets[`audio${kbps}k`] = actionButton(
-				AUDIO,
-				`Audio Bitrate ${kbps} kbps`,
-				style(`AUDIO\\n${kbps}k`, BLUE),
+			presets[presetId(index, `audio${kbps}k`, `audio_${encoderId}_${kbps}k`)] = actionButton(
+				category,
+				`Audio ${encoderId}: ${kbps} kbps`,
+				badgeStyle(`abit_${kbps}`, badge),
 				'SetAudioEncoderBitrate',
-				{ encoderId: firstAudioEncoderId, bitrateKbps: String(kbps) },
+				{ encoderId, bitrateKbps: String(kbps) },
 			)
 		}
-		presets.audioBumpUp = actionButton(
-			AUDIO,
-			'Audio Bitrate +64 kbps',
-			style('AUDIO\\n+64k', GREY),
+		presets[presetId(index, 'audioBumpUp', `audio_${encoderId}_up`)] = actionButton(
+			category,
+			`Audio ${encoderId}: +64 kbps`,
+			badgeStyle('abit_up', badge),
 			'AdjustAudioEncoderBitrate',
-			{ encoderId: firstAudioEncoderId, direction: 'increase', stepKbps: '64' },
+			{ encoderId, direction: 'increase', stepKbps: '64' },
 		)
-		presets.audioBumpDown = actionButton(
-			AUDIO,
-			'Audio Bitrate -64 kbps',
-			style('AUDIO\\n-64k', GREY),
+		presets[presetId(index, 'audioBumpDown', `audio_${encoderId}_down`)] = actionButton(
+			category,
+			`Audio ${encoderId}: -64 kbps`,
+			badgeStyle('abit_down', badge),
 			'AdjustAudioEncoderBitrate',
-			{ encoderId: firstAudioEncoderId, direction: 'decrease', stepKbps: '64' },
+			{ encoderId, direction: 'decrease', stepKbps: '64' },
 		)
-	}
+	})
 
-	// ---- SCTE-35 -------------------------------------------------------------------------
+	// ---- SCTE-35: one set per SCTE-35 data encoder ---------------------------------------
+	const firstInputId = String(state.in_channel_ids?.[0] ?? '')
+	scteEncoders.forEach((encoder, index) => {
+		const encoderId = String(encoder.data_encoder_id)
+		const inputId = Number(encoder.in_channel_id) >= 0 ? String(encoder.in_channel_id) : firstInputId
+		const category = `SCTE-35 Encoder ${encoderId}${inputId ? ` (input ${inputId})` : ''}`
+		const badge = `#${encoderId}`
+		const base = { ...PPO_DEFAULTS, in_channel_id: inputId, scte35_encoder_id: encoderId }
+		const id = (legacy, suffix) => presetId(index, legacy, `scte35_${encoderId}_${suffix}`)
+
+		presets[id('scte35PpoStart', 'ppo_start')] = actionButton(
+			category,
+			`SCTE-35 ${encoderId}: PPO Start`,
+			badgeStyle('scte_ppo_start', badge),
+			'SCTE35Splice',
+			{ ...base, scte35_type: 'Provider Placement Opportunity Start' },
+		)
+		presets[id('scte35PpoEnd', 'ppo_end')] = actionButton(
+			category,
+			`SCTE-35 ${encoderId}: PPO End`,
+			badgeStyle('scte_ppo_end', badge),
+			'SCTE35Splice',
+			{ ...base, scte35_type: 'Provider Placement Opportunity End' },
+		)
+		for (const seconds of [30, 60]) {
+			presets[id(`scte35SpliceInsert${seconds}`, `splice_${seconds}`)] = actionButton(
+				category,
+				`SCTE-35 ${encoderId}: Splice Insert ${seconds} s`,
+				badgeStyle(`scte_splice_${seconds}`, badge),
+				'SCTE35Splice',
+				{ ...base, scte35_type: 'Splice Insert', dur_val: String(seconds) },
+			)
+		}
+		presets[id('scte35Cancel', 'cancel')] = actionButton(
+			category,
+			`SCTE-35 ${encoderId}: Cancel`,
+			badgeStyle('scte_cancel', badge),
+			'SCTE35Splice',
+			{ ...base, scte35_type: 'Cancel' },
+		)
+	})
+
 	const SCTE = 'SCTE-35'
-	if (firstInputId) {
-		presets.scte35_note = note(
-			SCTE,
-			'Commands go to the SCTE-35 data encoder on the selected input (or the only one on the device).',
-		)
-		presets.scte35SpliceInsert30 = actionButton(
-			SCTE,
-			'Splice Insert 30 s',
-			style('SPLICE\\n30s', RED),
-			'SCTE35Splice',
-			{
-				...PPO_DEFAULTS,
-				scte35_type: 'Splice Insert',
-				dur_val: '30',
-				in_channel_id: firstInputId,
-			},
-		)
-		presets.scte35PpoStart = actionButton(
-			SCTE,
-			'Provider Placement Opportunity Start',
-			style('PPO\\nSTART', GREEN),
-			'SCTE35Splice',
-			{ ...PPO_DEFAULTS, scte35_type: 'Provider Placement Opportunity Start', in_channel_id: firstInputId },
-			[{ feedbackId: 'ScteLastDecodeType', options: { decodeType: '34' }, style: { bgcolor: YELLOW, color: BLACK } }],
-		)
-		presets.scte35PpoEnd = actionButton(
-			SCTE,
-			'Provider Placement Opportunity End',
-			style('PPO\\nEND', RED),
-			'SCTE35Splice',
-			{ ...PPO_DEFAULTS, scte35_type: 'Provider Placement Opportunity End', in_channel_id: firstInputId },
-		)
-		presets.scte35Cancel = actionButton(SCTE, 'Cancel Splice', style('SCTE\\nCANCEL', GREY), 'SCTE35Splice', {
-			...PPO_DEFAULTS,
-			scte35_type: 'Cancel',
-			in_channel_id: firstInputId,
-		})
-	}
+	presets.scte35_note = note(
+		SCTE,
+		scteEncoders.length > 0
+			? 'Each SCTE-35 encoder has its own set of cue buttons above. These monitors show the last cue.'
+			: 'This device has no SCTE-35 data encoder, so there are no cue buttons. Add one on the LiveEdge to get them.',
+	)
 	presets.scte35LastCommandMonitor = monitorButton(
 		SCTE,
 		'Last SCTE-35 Command',
-		style(`${v('scte35_last_command')}\\n${v('scte35_last_command_detail')}`, GREY, WHITE, '7'),
+		iconStyle('scte_monitor', `${v('scte35_last_command')}\\n${v('scte35_last_command_detail')}`, { size: '7' }),
 	)
 	presets.scte35DecodedMonitor = monitorButton(
 		SCTE,
 		'Last Segmentation Type',
-		style(`${v('scte35_segmentation_type_id')}\\n${v('scte35_segmentation_event_id_hex')}`, GREY, WHITE, '7'),
+		iconStyle('scte_monitor', `${v('scte35_segmentation_type_id')}\\n${v('scte35_segmentation_event_id_hex')}`, {
+			size: '7',
+		}),
 	)
 	presets.decodeScte35Start = actionButton(
 		SCTE,
 		'Test: Decode PPO Start Descriptor',
-		style('DECODE\\nPPO START', PURPLE),
+		badgeStyle('scte_decode', 'START'),
 		'DecodeScte35Descriptor',
 		{ descriptorHex: LEGACY_SCTE_START },
 	)
 	presets.decodeScte35End = actionButton(
 		SCTE,
 		'Test: Decode PPO End Descriptor',
-		style('DECODE\\nPPO END', PURPLE),
+		badgeStyle('scte_decode', 'END'),
 		'DecodeScte35Descriptor',
 		{ descriptorHex: LEGACY_SCTE_END },
 	)
@@ -320,26 +380,45 @@ module.exports = function presets() {
 	presets.ipMonitor = monitorButton(
 		MONITORING,
 		'Device Name and IP',
-		style(`${v('device_name')}\\n${v('device_ip')}`, GREY, WHITE, '7'),
+		iconStyle('mon_device', `${v('device_name')}\\n${v('device_ip')}`, { size: '7' }),
 	)
-	presets.healthMonitor = monitorButton(MONITORING, 'Temperature', style(`TEMP\\n${v('healthInfoSomTemp')} °C`, GREY))
+	presets.healthMonitor = monitorButton(
+		MONITORING,
+		'Temperature',
+		iconStyle('mon_temp', `${v('healthInfoSomTemp')} °C`),
+	)
 	if (isMax) {
-		presets.powerMonitor = monitorButton(MONITORING, 'Power Draw', style(`POWER\\n${v('healthInfo12vW')} W`, GREY))
+		presets.powerMonitor = monitorButton(MONITORING, 'Power Draw', iconStyle('mon_power', `${v('healthInfo12vW')} W`))
 	}
-	presets.anyOutputRunning = monitorButton(MONITORING, 'On Air (any output running)', style('ON AIR', GREY), [
-		{ feedbackId: 'AnyOutputRunning', options: {}, style: { bgcolor: RED, color: WHITE } },
-	])
+	if (self.hasSupervisor()) {
+		presets.cpuMonitor = monitorButton(
+			MONITORING,
+			'CPU Load and Temperature',
+			iconStyle('mon_cpu', `${v('cpu_percent')}%\n${v('cpu_temperature')} °C`, { size: '7' }),
+		)
+		presets.healthStatusMonitor = monitorButton(
+			MONITORING,
+			'Health Status',
+			iconStyle('mon_health', v('health_status'), { size: '14' }),
+		)
+	}
+	presets.anyOutputRunning = monitorButton(
+		MONITORING,
+		'On Air (any output running)',
+		iconStyle('mon_on_air', 'ON AIR'),
+		[{ feedbackId: 'AnyOutputRunning', options: {}, style: { bgcolor: RED } }],
+	)
 	for (const hw of liveInputs) {
 		const audioVar = hw === 0 ? 'audio_level_summary' : `in_channel_${hw}_audio_level_summary`
 		presets[hw === 0 ? 'audioLevelMonitor' : `audioLevelMonitor_in${hw}`] = monitorButton(
 			MONITORING,
 			`Audio Levels Input ${hw}`,
-			style(`AUDIO IN ${hw}\\n${v(audioVar)}`, GREY, WHITE, '7'),
+			iconStyle('mon_audio', `IN ${hw}\\n${v(audioVar)}`, { size: '7' }),
 			[
 				{
 					feedbackId: 'AudioLevelAboveThreshold',
 					options: { hw: String(hw), channel: '1', window: '200ms', threshold: '-40' },
-					style: { bgcolor: GREEN, color: WHITE },
+					style: { bgcolor: GREEN },
 				},
 			],
 		)
@@ -355,7 +434,7 @@ module.exports = function presets() {
 		presets[hw === 0 ? 'thumbnailMonitor' : `thumbnailMonitor_in${hw}`] = monitorButton(
 			THUMBNAILS,
 			`Thumbnail Input ${hw}`,
-			style(`IN ${hw}`, BLACK),
+			textStyle(`IN ${hw}`, BLACK),
 			[{ feedbackId: 'LiveThumbnailImage', options: { hw: String(hw) } }],
 		)
 
@@ -366,7 +445,7 @@ module.exports = function presets() {
 				presets[`thumbnail_${hw === 0 ? '' : `in${hw}_`}tile_${row}_${col}`] = monitorButton(
 					mosaic,
 					`Input ${hw} Tile ${tile} (row ${row + 1}, column ${col + 1})`,
-					style('', BLACK),
+					textStyle('', BLACK),
 					[{ feedbackId: 'LiveThumbnailTileImage', options: { hw: String(hw), row: String(row), col: String(col) } }],
 				)
 			}
@@ -375,12 +454,12 @@ module.exports = function presets() {
 
 	// ---- Device --------------------------------------------------------------------------
 	const DEVICE = 'Device'
-	presets.refreshNow = actionButton(DEVICE, 'Refresh Now', style('REFRESH', GREY), 'PollNow')
+	presets.refreshNow = actionButton(DEVICE, 'Refresh Now', iconStyle('refresh'), 'PollNow')
 	presets.deviceReset = {
 		type: 'button',
 		category: DEVICE,
 		name: 'Reboot Device (hold 2 seconds)',
-		style: style('REBOOT\\n(hold)', RED),
+		style: iconStyle('reboot', 'HOLD', { alignment: 'right:top', color: ORANGE }),
 		// Reboot interrupts every output, so it only fires after a 2 second hold.
 		steps: [
 			{
@@ -390,6 +469,26 @@ module.exports = function presets() {
 			},
 		],
 		feedbacks: [],
+	}
+
+	// Videon Supervisor firmware adds application restart and settings reset.
+	if (self.hasSupervisor()) {
+		presets.restartEncoder = holdButton(
+			DEVICE,
+			'Restart Encoder (hold 2 seconds)',
+			iconStyle('restart_encoder', 'HOLD', { alignment: 'right:top', color: ORANGE }),
+			2000,
+			'RestartApplication',
+			{ slug: 'videon-daemon' },
+		)
+		presets.resetSettings = holdButton(
+			DEVICE,
+			'Reset Settings (hold 5 seconds)',
+			iconStyle('reset_settings', '5s', { alignment: 'right:top', color: ORANGE }),
+			5000,
+			'ResetSettings',
+			{ confirm: true },
+		)
 	}
 
 	return presets

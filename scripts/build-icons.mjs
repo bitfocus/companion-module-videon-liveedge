@@ -1,0 +1,303 @@
+/**
+ * Generates the preset button icons.
+ *
+ *   node scripts/build-icons.mjs [preview.png]
+ *
+ * Every icon is defined below as SVG, rendered to a 216 x 216 PNG and written to
+ * src/icons.js as data URLs, so the module needs no image files at runtime.
+ * Pass a path to also write a contact sheet for reviewing the set.
+ *
+ * Style: Videon's palette and its geometric, rounded line work, with the orange
+ * triangle as the recurring accent. The Videon logo itself is not reproduced;
+ * supplied protocol marks are embedded as their own unmodified artwork.
+ */
+import { readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Resvg } from '@resvg/resvg-js'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const ICON_SIZE = 216
+
+// Brand marks stay as supplied; the generator only places them on the shared glass tile.
+const RASTER_MARKS = {
+	srt: readFileSync(join(ROOT, 'assets', 'icons', 'mark-srt.png')).toString('base64'),
+	zixi: readFileSync(join(ROOT, 'assets', 'icons', 'mark-zixi.png')).toString('base64'),
+	videon: readFileSync(join(ROOT, 'assets', 'icons', 'mark-videon.png')).toString('base64'),
+}
+
+// Videon palette (videonlabs.com)
+export const C = {
+	charcoal: '#24222A',
+	orange: '#FF6900',
+	violet: '#9E00FF',
+	purple: '#321C57',
+	slate: '#635F70',
+	grey: '#919094',
+	light: '#F2F1F5',
+}
+
+const SANS = "'Avenir Next', 'Helvetica Neue', Arial, sans-serif"
+const COND = "'Avenir Next Condensed', 'DIN Condensed', 'Helvetica Neue', Arial, sans-serif"
+
+// ---- drawing helpers ---------------------------------------------------------------
+const svg = (body) =>
+	`<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72">` +
+	`<defs>` +
+	`<linearGradient id="hot" gradientUnits="userSpaceOnUse" x1="8" y1="0" x2="64" y2="0">` +
+	`<stop offset="0" stop-color="${C.orange}"/><stop offset="1" stop-color="${C.violet}"/></linearGradient>` +
+	`<linearGradient id="glass" gradientUnits="userSpaceOnUse" x1="7" y1="2" x2="65" y2="70">` +
+	`<stop offset="0" stop-color="#817C88" stop-opacity="0.68"/>` +
+	`<stop offset="0.38" stop-color="#474450" stop-opacity="0.58"/>` +
+	`<stop offset="1" stop-color="#24222A" stop-opacity="0.68"/></linearGradient>` +
+	`<linearGradient id="sheen" gradientUnits="userSpaceOnUse" x1="12" y1="4" x2="49" y2="35">` +
+	`<stop offset="0" stop-color="#FFFFFF" stop-opacity="0.32"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>` +
+	`</defs>` +
+	`<rect x="2" y="2" width="68" height="68" rx="15" fill="url(#glass)" stroke="#FFFFFF" stroke-opacity="0.42"/>` +
+	`<path d="M8 17 Q13 6 25 6 H56 Q64 6 67 15 Q46 11 24 18 T8 30 Z" fill="url(#sheen)"/>` +
+	`<rect x="3.5" y="3.5" width="65" height="65" rx="13.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.18"/>` +
+	`${body}</svg>`
+
+const mark = (name, x, y, width, height) =>
+	`<image x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" href="data:image/png;base64,${RASTER_MARKS[name]}"/>`
+
+/** Videon-style rounded play triangle pointing right, centred on (cx, cy). */
+const tri = (cx, cy, s, fill = C.orange) => {
+	const h = s * 0.9
+	return `<path d="M${cx - h / 2} ${cy - s / 2} L${cx + h / 2} ${cy} L${cx - h / 2} ${cy + s / 2} Z" fill="${fill}" stroke="${fill}" stroke-width="${s / 6}" stroke-linejoin="round"/>`
+}
+/** The same triangle pointing down (cue marker). */
+const triDown = (cx, cy, s, fill = C.orange) => {
+	const h = s * 0.9
+	return `<path d="M${cx - s / 2} ${cy - h / 2} L${cx + s / 2} ${cy - h / 2} L${cx} ${cy + h / 2} Z" fill="${fill}" stroke="${fill}" stroke-width="${s / 6}" stroke-linejoin="round"/>`
+}
+const line = (x1, y1, x2, y2, color = C.light, w = 3) =>
+	`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${w}" stroke-linecap="round"/>`
+const ring = (cx, cy, r, color = C.light, w = 3) =>
+	`<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="${w}"/>`
+const text = (
+	t,
+	x,
+	y,
+	size,
+	{ fill = C.light, family = COND, weight = 700, anchor = 'middle', spacing = 0.5, italic = false } = {},
+) =>
+	`<text x="${x}" y="${y}" font-family="${family}" font-weight="${weight}" font-size="${size}" fill="${fill}" text-anchor="${anchor}" letter-spacing="${spacing}"${italic ? ' font-style="italic"' : ''}>${t}</text>`
+/** The baked label along the bottom of "full" icons. */
+const label = (t, fill = C.light) => text(t, 36, 64, t.length > 8 ? 12 : 14, { fill, spacing: 0.8 })
+
+// ---- glyphs (top area, y 6..44) ----------------------------------------------------
+const glyph = {
+	// SCTE-35 mark: a programme timeline with a cue marker dropping onto it.
+	scte: (marker = C.orange, gap = false) =>
+		(gap
+			? line(10, 34, 30, 34, C.grey, 5) + line(42, 34, 62, 34, C.grey, 5) + line(36, 27, 36, 41, marker, 2.5)
+			: line(10, 34, 62, 34, C.grey, 5) + line(36, 30, 36, 38, C.charcoal, 3)) +
+		triDown(36, 19, 13, marker) +
+		text('SCTE·35', 36, 49, 9, { fill: C.light, spacing: 1.6, weight: 800 }),
+	videoFrame: () =>
+		`<rect x="16" y="17" width="34" height="24" rx="6" fill="none" stroke="${C.light}" stroke-width="3"/>` +
+		tri(34, 29, 11),
+	audioBars: () =>
+		[8, 16, 24, 14, 20]
+			.map((h, i) => line(20 + i * 8, 38, 20 + i * 8, 38 - h, i === 2 ? C.orange : C.light, 4.5))
+			.join(''),
+	bnc: () =>
+		ring(36, 25, 14) +
+		ring(36, 25, 6, C.orange, 3) +
+		line(36, 7, 36, 11, C.light, 4) +
+		line(36, 39, 36, 43, C.light, 4),
+	hdmi: () =>
+		`<path d="M14 14 H58 V27 L52 36 H20 L14 27 Z" fill="none" stroke="${C.light}" stroke-width="3" stroke-linejoin="round"/>` +
+		line(22, 22, 50, 22, C.orange, 3),
+	colourBars: () =>
+		['#C0C0C0', '#C0C000', '#00C0C0', '#00C000', '#C000C0', '#C00000', '#0000C0']
+			.map((c, i) => `<rect x="${13 + i * 6.8}" y="10" width="6" height="28" rx="1.5" fill="${c}"/>`)
+			.join(''),
+	auto: () =>
+		ring(36, 25, 15, C.light, 3) + text('A', 36, 32, 20, { fill: C.orange, family: SANS, weight: 800, spacing: 0 }),
+	cycle: () =>
+		`<path d="M22 25 A14 14 0 0 1 48 18" fill="none" stroke="${C.light}" stroke-width="3.5" stroke-linecap="round"/>` +
+		tri(50, 18, 9) +
+		`<path d="M50 25 A14 14 0 0 1 24 32" fill="none" stroke="${C.light}" stroke-width="3.5" stroke-linecap="round"/>` +
+		`<g transform="rotate(180 22 32)">${tri(22, 32, 9)}</g>`,
+	wave: () =>
+		`<path d="M8 25 C 15 8, 22 8, 29 25 S 43 42, 50 25 S 60 14, 64 20" fill="none" stroke="${C.light}" stroke-width="3.5" stroke-linecap="round"/>` +
+		`<circle cx="64" cy="20" r="4" fill="${C.orange}"/>`,
+	thermometer: () =>
+		`<rect x="31" y="6" width="10" height="26" rx="5" fill="none" stroke="${C.light}" stroke-width="3"/>` +
+		`<circle cx="36" cy="35" r="7" fill="${C.orange}"/>` +
+		line(36, 16, 36, 33, C.orange, 4),
+	bolt: () =>
+		`<path d="M40 5 L24 27 H35 L31 44 L48 20 H37 Z" fill="${C.orange}" stroke="${C.orange}" stroke-width="2" stroke-linejoin="round"/>`,
+	device: () =>
+		`<rect x="12" y="12" width="48" height="24" rx="5" fill="none" stroke="${C.light}" stroke-width="3"/>` +
+		tri(24, 24, 9) +
+		line(36, 24, 52, 24, C.grey, 3),
+	onAir: () =>
+		`<circle cx="36" cy="25" r="5" fill="${C.orange}"/>` +
+		`<path d="M25 14 A15 15 0 0 0 25 36 M47 14 A15 15 0 0 1 47 36" fill="none" stroke="${C.light}" stroke-width="3" stroke-linecap="round"/>` +
+		`<path d="M18 8 A24 24 0 0 0 18 42 M54 8 A24 24 0 0 1 54 42" fill="none" stroke="${C.grey}" stroke-width="3" stroke-linecap="round"/>`,
+	layers: () =>
+		`<path d="M36 8 L60 19 L36 30 L12 19 Z" fill="none" stroke="${C.light}" stroke-width="3" stroke-linejoin="round"/>` +
+		`<path d="M12 27 L36 38 L60 27" fill="none" stroke="${C.orange}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`,
+	broadcast: () =>
+		line(36, 20, 36, 42, C.light, 3.5) +
+		`<path d="M28 42 L36 20 L44 42" fill="none" stroke="${C.light}" stroke-width="3" stroke-linejoin="round"/>` +
+		`<path d="M26 12 A13 13 0 0 0 26 28 M46 12 A13 13 0 0 1 46 28" fill="none" stroke="${C.orange}" stroke-width="3" stroke-linecap="round"/>`,
+	play: () => ring(36, 24, 17, C.light, 3) + tri(38, 24, 15),
+	stop: () => ring(36, 24, 17, C.light, 3) + `<rect x="28" y="16" width="16" height="16" rx="3" fill="${C.orange}"/>`,
+	refresh: () =>
+		`<path d="M50 24 A14 14 0 1 1 44 12" fill="none" stroke="${C.light}" stroke-width="3.5" stroke-linecap="round"/>` +
+		tri(47, 11, 10),
+	power: () =>
+		`<path d="M26 14 A15 15 0 1 0 46 14" fill="none" stroke="${C.orange}" stroke-width="4" stroke-linecap="round"/>` +
+		line(36, 6, 36, 24, C.light, 4),
+	chip: () =>
+		`<rect x="22" y="9" width="28" height="28" rx="5" fill="none" stroke="${C.light}" stroke-width="3"/>` +
+		`<rect x="30" y="17" width="12" height="12" rx="2" fill="${C.orange}"/>` +
+		[16, 23, 30].map((y) => line(15, y, 20, y, C.grey, 2.5) + line(52, y, 57, y, C.grey, 2.5)).join(''),
+	heartbeat: () =>
+		`<path d="M8 25 H22 L27 13 L34 37 L40 19 L44 25 H64" fill="none" stroke="${C.light}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>` +
+		`<circle cx="64" cy="25" r="4" fill="${C.orange}"/>`,
+	restart: () =>
+		`<path d="M52 26 A16 16 0 1 1 46 13" fill="none" stroke="${C.light}" stroke-width="3.5" stroke-linecap="round"/>` +
+		tri(49, 11, 10) +
+		tri(38, 26, 12),
+	reset: () =>
+		[18, 36, 54]
+			.map(
+				(x, i) => line(x, 9, x, 37, C.grey, 3) + `<circle cx="${x}" cy="${[28, 16, 24][i]}" r="5" fill="${C.light}"/>`,
+			)
+			.join('') +
+		`<path d="M30 42 H52" fill="none" stroke="${C.orange}" stroke-width="3" stroke-linecap="round"/>` +
+		`<g transform="rotate(180 28 42)">${tri(28, 42, 8)}</g>`,
+	arrow: (up) =>
+		up
+			? `<path d="M24 30 L36 18 L48 30" fill="none" stroke="${C.orange}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`
+			: `<path d="M24 18 L36 30 L48 18" fill="none" stroke="${C.orange}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`,
+}
+
+// ---- protocol wordmarks ---------------------------------------------------------------
+const protocol = {
+	srt: () => mark('srt', 9, 7, 54, 40),
+	zixi: () => mark('zixi', 7, 11, 58, 22),
+	tag: (t) =>
+		`<rect x="5" y="10" width="62" height="28" rx="8" fill="none" stroke="${C.light}" stroke-width="2.5"/>` +
+		tri(14, 24, 8) +
+		text(t, 41, 30.5, t.length > 3 ? 15 : 17, { family: COND, weight: 800, spacing: 0.8 }),
+}
+
+// ---- the icon set -----------------------------------------------------------------
+// "top" icons keep the bottom ~26 px free for Companion text; "full" icons carry a label.
+/**
+ * A labelled ("full") icon: the artwork is shrunk and lowered so the top-right corner
+ * stays clear for the encoder / input number Companion draws there.
+ */
+const full = (art, labelText, labelFill) =>
+	`<g transform="translate(5.8 9.2) scale(0.84)">${art}</g>` + label(labelText, labelFill)
+
+const cancelMark = line(10, 10, 20, 20, C.orange, 3.5) + line(20, 10, 10, 20, C.orange, 3.5)
+
+const ICONS = {
+	// outputs: Companion writes the output name underneath
+	out_srt: protocol.srt(),
+	out_zixi: protocol.zixi(),
+	out_rtmp: protocol.tag('RTMP'),
+	out_rtsp: protocol.tag('RTSP'),
+	out_whip: protocol.tag('WHIP'),
+	out_http: protocol.tag('HTTP'),
+	out_udp: protocol.tag('UDP'),
+	out_rec: protocol.tag('REC'),
+	out_generic: glyph.broadcast(),
+	out_start: glyph.play(),
+	out_stop: glyph.stop(),
+	// bulk outputs
+	all_start: full(tri(30, 24, 18) + tri(44, 24, 18, C.light), 'START ALL'),
+	all_stop: full(`<rect x="22" y="12" width="28" height="24" rx="5" fill="${C.orange}"/>`, 'STOP ALL'),
+	// inputs: Companion writes "IN n" top right
+	src_sdi: full(glyph.bnc(), 'SDI'),
+	src_hdmi: full(glyph.hdmi(), 'HDMI'),
+	src_tpg: full(glyph.colourBars(), 'TPG'),
+	src_auto: full(glyph.auto(), 'AUTO'),
+	src_cycle: glyph.cycle(),
+	input_signal: glyph.wave(),
+	// encoders: Companion writes "#id" top right
+	...Object.fromEntries([4, 6, 8, 10, 12].map((m) => [`vbit_${m}`, full(glyph.videoFrame(), `${m} Mbps`)])),
+	vbit_up: full(glyph.videoFrame(), '+1 Mbps', C.orange),
+	vbit_down: full(glyph.videoFrame(), '−1 Mbps', C.orange),
+	...Object.fromEntries([96, 128, 192, 256].map((k) => [`abit_${k}`, full(glyph.audioBars(), `${k} kbps`)])),
+	abit_up: full(glyph.audioBars(), '+64 kbps', C.orange),
+	abit_down: full(glyph.audioBars(), '−64 kbps', C.orange),
+	// SCTE-35: Companion writes the SCTE-35 encoder "#id" top right
+	scte_ppo_start: full(glyph.scte(C.orange), 'PPO START'),
+	scte_ppo_end: full(glyph.scte(C.violet), 'PPO END'),
+	scte_splice_30: full(glyph.scte(C.orange, true), 'SPLICE 30s'),
+	scte_splice_60: full(glyph.scte(C.orange, true), 'SPLICE 60s'),
+	scte_cancel: full(glyph.scte(C.grey) + cancelMark, 'CANCEL'),
+	scte_decode: full(glyph.scte(C.violet), 'DECODE', C.grey),
+	scte_monitor: glyph.scte(C.orange),
+	// monitoring: Companion writes the reading underneath
+	mon_temp: glyph.thermometer(),
+	mon_power: glyph.bolt(),
+	mon_device: glyph.device(),
+	mon_audio: glyph.audioBars(),
+	mon_on_air: glyph.onAir(),
+	mon_outputs: glyph.layers(),
+	// device
+	refresh: `<circle cx="36" cy="32" r="24" fill="#E6E8EC" fill-opacity="0.82"/>` + mark('videon', 14, 10, 44, 44),
+	reboot: full(glyph.power(), 'REBOOT'),
+	restart_encoder: full(glyph.restart(), 'RESTART'),
+	reset_settings: full(glyph.reset(), 'RESET'),
+	mon_cpu: glyph.chip(),
+	mon_health: glyph.heartbeat(),
+}
+
+function render(body) {
+	const png = new Resvg(svg(body), {
+		font: { loadSystemFonts: true },
+		fitTo: { mode: 'width', value: ICON_SIZE },
+	})
+		.render()
+		.asPng()
+	return Buffer.from(png)
+}
+
+const rendered = Object.fromEntries(Object.entries(ICONS).map(([name, body]) => [name, render(body)]))
+
+const lines = Object.entries(rendered).map(
+	([name, png]) => `\t${name}: 'data:image/png;base64,${png.toString('base64')}',`,
+)
+writeFileSync(
+	join(ROOT, 'src', 'icons.js'),
+	`// Generated by scripts/build-icons.mjs. Do not edit: change the script and re-run it.\n` +
+		`module.exports = {\n${lines.join('\n')}\n}\n`,
+)
+const bytes = Object.values(rendered).reduce((sum, png) => sum + png.length, 0)
+console.log(`Wrote ${lines.length} icons to src/icons.js (${Math.round(bytes / 1024)} KB of PNG)`)
+
+// ---- optional contact sheet ------------------------------------------------------
+const previewPath = process.argv[2]
+if (previewPath) {
+	const names = Object.keys(rendered)
+	const cols = 8
+	const cell = 100
+	const rows = Math.ceil(names.length / cols)
+	const tiles = names
+		.map((name, i) => {
+			const x = (i % cols) * cell + 14
+			const y = Math.floor(i / cols) * cell + 10
+			return (
+				`<rect x="${x}" y="${y}" width="72" height="72" rx="8" fill="${C.charcoal}"/>` +
+				`<image x="${x}" y="${y}" width="72" height="72" href="data:image/png;base64,${rendered[name].toString('base64')}"/>` +
+				`<text x="${x + 36}" y="${y + 86}" font-family="Menlo, monospace" font-size="8.5" fill="#bbbbbb" text-anchor="middle">${name}</text>`
+			)
+		})
+		.join('')
+	const sheet =
+		`<svg xmlns="http://www.w3.org/2000/svg" width="${cols * cell}" height="${rows * cell}">` +
+		`<rect width="100%" height="100%" fill="#0f0e12"/>${tiles}</svg>`
+	const png = new Resvg(sheet, { font: { loadSystemFonts: true }, fitTo: { mode: 'zoom', value: 2 } }).render().asPng()
+	writeFileSync(previewPath, png)
+	console.log(`Wrote preview ${previewPath}`)
+}

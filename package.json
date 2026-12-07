@@ -1,12 +1,13 @@
 {
 	"name": "videon-liveedge",
-	"version": "2.2.0",
+	"version": "2.4.0",
 	"main": "index.js",
 	"type": "commonjs",
 	"scripts": {
 		"test": "node --test test/*.test.js",
 		"lint": "eslint .",
 		"format": "prettier -w .",
+		"format:check": "prettier --check .",
 		"package": "companion-module-build",
 		"live-check": "node testing/live-check.js"
 	},
@@ -28,6 +29,7 @@
 	"prettier": "@companion-module/tools/.prettierrc.json",
 	"devDependencies": {
 		"@companion-module/tools": "2.8.0",
+		"@resvg/resvg-js": "^2.6.2",
 		"eslint": "^9.36.0",
 		"prettier": "^3.6.2"
 	},

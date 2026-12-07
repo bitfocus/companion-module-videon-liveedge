@@ -7,6 +7,8 @@ const METER_YELLOW = rgbaToInt(255, 204, 0, 255)
 const METER_RED = rgbaToInt(255, 59, 48, 255)
 const METER_FRAME = rgbaToInt(55, 55, 55, 255)
 const METER_SEGMENTS = 18
+const MOSAIC_MULLION = rgbaToInt(13, 13, 15, 255)
+const MOSAIC_MULLION_HIGHLIGHT = rgbaToInt(67, 67, 71, 255)
 
 function clamp(value, min, max) {
 	return Math.min(max, Math.max(min, value))
@@ -124,7 +126,37 @@ function cropToPng64(mosaic, x, y, w, h) {
 	return toPng64(mosaic.clone().crop({ x, y, w, h }))
 }
 
+/** Add the visible plastic divider on edges shared with adjacent mosaic buttons. */
+function maskMosaicInteriorEdges(image, row, col, totalRows, totalCols) {
+	const { width, height } = image.bitmap
+	const thickness = Math.max(1, Math.min(8, Math.round(Math.min(width, height) * 0.03)))
+
+	if (col > 0) {
+		fillRect(image, 0, 0, thickness, height, MOSAIC_MULLION)
+		fillRect(image, thickness - 1, 0, 1, height, MOSAIC_MULLION_HIGHLIGHT)
+	}
+	if (col < totalCols - 1) {
+		fillRect(image, width - thickness, 0, thickness, height, MOSAIC_MULLION)
+		fillRect(image, width - thickness, 0, 1, height, MOSAIC_MULLION_HIGHLIGHT)
+	}
+	if (row > 0) {
+		fillRect(image, 0, 0, width, thickness, MOSAIC_MULLION)
+		fillRect(image, 0, thickness - 1, width, 1, MOSAIC_MULLION_HIGHLIGHT)
+	}
+	if (row < totalRows - 1) {
+		fillRect(image, 0, height - thickness, width, thickness, MOSAIC_MULLION)
+		fillRect(image, 0, height - thickness, width, 1, MOSAIC_MULLION_HIGHLIGHT)
+	}
+}
+
+async function cropMosaicTileToPng64(mosaic, x, y, w, h, row, col, totalRows, totalCols) {
+	const tile = mosaic.clone().crop({ x, y, w, h })
+	maskMosaicInteriorEdges(tile, row, col, totalRows, totalCols)
+	return toPng64(tile)
+}
+
 module.exports = {
+	cropMosaicTileToPng64,
 	cropToPng64,
 	normalizeMeterLevel,
 	renderContained,

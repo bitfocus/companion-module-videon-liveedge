@@ -6,31 +6,34 @@ For firmware and hardware support see the [Videon Support Center](https://suppor
 
 ### Setup
 
-| Setting            | Notes                                                                                                                    |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| Device IP Address  | The LiveEdge's IP address. It can be changed at any time, even while the old address is offline.                         |
-| API Port           | Normally `2020`.                                                                                                         |
-| Model              | **LiveEdge Node**, **Max V1** or **Max V2**. Max units must use a Max model for health data and Input 1 actions.         |
-| Polling            | How often outputs, inputs, encoders and audio levels are read (default every 10 s). Actions refresh state straight away. |
-| Health Check Every | How many polls between temperature, power and platform checks.                                                           |
-| Thumbnails         | Downloads the live input picture for the thumbnail and Mosaic feedbacks (default every 2 s).                             |
+| Setting                 | Notes                                                                                                                                                                               |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Device IP Address       | The LiveEdge's IP address. It can be changed at any time, even while the old address is offline.                                                                                    |
+| API Port                | Normally `2020`.                                                                                                                                                                    |
+| Model                   | **LiveEdge Node**, **Max V1** or **Max V2**. Max units must use a Max model for health data and Input 1 actions.                                                                    |
+| Polling                 | How often outputs, inputs, encoders and audio levels are read (default every 10 s). Actions refresh state straight away.                                                            |
+| Health Check Every      | How many polls between temperature, power and platform checks.                                                                                                                      |
+| Thumbnails              | Downloads the live input picture for the thumbnail and Mosaic feedbacks (default every 2 s).                                                                                        |
+| Supervisor Access Token | Optional. Only needed when sign-in is turned on in Videon Supervisor (newer firmware): create a personal access token (operator or admin) on the Supervisor page and paste it here. |
 
 If the device can't be reached, the module keeps retrying in the background and comes online by itself. Three failed polls in a row show a connection failure; the next successful poll clears it.
 
 ### Actions
 
-| Action                                                                             | What it does                                                                                                                                                     |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Output: Start / Stop / Toggle                                                      | Starts, stops or toggles one output.                                                                                                                             |
-| Output: Enable / Disable                                                           | Sets one output on or off from a checkbox.                                                                                                                       |
-| Outputs: Start / Stop All, Toggle All                                              | Acts on every output. Thumbnail outputs, and outputs whose name contains `sKiP`, are left alone.                                                                 |
-| Input 0/1: Set Source, Toggle Source                                               | Selects SDI, HDMI or the test pattern (TPG), or cycles through them.                                                                                             |
-| Video Encoder: Set / Adjust Bitrate, Bitrate Mode, Latency Mode, Keyframe Interval | Changes the selected video encoder.                                                                                                                              |
-| Audio Encoder: Set / Adjust Bitrate, Bitrate Mode                                  | Changes the selected audio encoder.                                                                                                                              |
-| SCTE-35: Send Command                                                              | Splice Insert, Provider Placement Opportunity Start / End, or Cancel. Pick the input or a specific SCTE-35 encoder; Auto uses the encoder on the selected input. |
-| SCTE-35: Decode Descriptor                                                         | Decodes a segmentation descriptor into the SCTE-35 variables (useful for testing).                                                                               |
-| Device: Refresh Now                                                                | Reads the device's state immediately.                                                                                                                            |
-| Device: Reboot                                                                     | Reboots the LiveEdge. All outputs stop until it is back.                                                                                                         |
+| Action                                                                             | What it does                                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Output: Start / Stop / Toggle                                                      | Starts, stops or toggles one output.                                                                                                                                                           |
+| Output: Enable / Disable                                                           | Sets one output on or off from a checkbox.                                                                                                                                                     |
+| Outputs: Start / Stop All, Toggle All                                              | Acts on every output. Thumbnail outputs, and outputs whose name contains `sKiP`, are left alone.                                                                                               |
+| Input 0/1: Set Source, Toggle Source                                               | Selects SDI, HDMI or the test pattern (TPG), or cycles through them.                                                                                                                           |
+| Video Encoder: Set / Adjust Bitrate, Bitrate Mode, Latency Mode, Keyframe Interval | Changes the selected video encoder.                                                                                                                                                            |
+| Audio Encoder: Set / Adjust Bitrate, Bitrate Mode                                  | Changes the selected audio encoder.                                                                                                                                                            |
+| SCTE-35: Send Command                                                              | Splice Insert, Provider Placement Opportunity Start / End, or Cancel. Pick the input or a specific SCTE-35 encoder; Auto uses the encoder on the selected input.                               |
+| SCTE-35: Decode Descriptor                                                         | Decodes a segmentation descriptor into the SCTE-35 variables (useful for testing).                                                                                                             |
+| Device: Refresh Now                                                                | Reads the device's state immediately.                                                                                                                                                          |
+| Device: Reboot                                                                     | Reboots the LiveEdge. All outputs stop until it is back.                                                                                                                                       |
+| Device: Restart Application                                                        | Restarts one application without rebooting, e.g. `videon-daemon` (the encoder). Newer firmware only.                                                                                           |
+| Device: Reset Settings / Factory Reset / Power Off                                 | Newer firmware only, and only when **I understand** is ticked. Reset Settings keeps the name and network; Factory Reset erases everything; Power Off needs someone on site to turn it back on. |
 
 Text fields that accept variables (bitrates, SCTE-35 fields, thresholds) can use `$(...)` variables.
 
@@ -54,6 +57,7 @@ On a Max, the thumbnail and audio feedbacks have an **Input** option for each in
 ### Variables
 
 Device: `device_ip`, `device_name`, `serial_number`, `mac_address`, `healthInfoSomTemp` (°C), `healthInfo12vW` (W, Max), `module_version`.
+System (newer firmware): `device_type`, `firmware_version`, `system_version`, `health_status`, `health_warnings`, `cpu_temperature`, `cpu_percent`.
 Inputs: `in_channel_0_detected_format`, `in_channel_0_video_input`, `in_channel_0_detected` (and `in_channel_1_…` on Max).
 Audio: `audio_level_summary`, `audio_level_ch1_db_200ms`, `audio_level_ch2_db_5s` and per input `in_channel_1_audio_level_summary` etc.
 SCTE-35: `scte35_last_command`, `scte35_last_command_detail`, `scte35_segmentation_type_id`, `scte35_segmentation_event_id_hex`, `scte35_duration_seconds` and more.
@@ -61,15 +65,17 @@ Outputs and encoders: `out_stream_ids`, `out_streams_info`, `vid_encoder_info`, 
 
 ### Presets
 
-Presets appear once the module has connected, and are built from what the device reports:
+Presets appear once the module has connected and are rebuilt whenever the device's outputs, inputs or encoders change. Control buttons carry icons in Videon's colours; encoder and input numbers are shown small in orange in the top-right corner.
 
-- **Outputs**: a toggle per named output (green running, yellow starting, red error), Start All, Stop All and an overall status button. **Outputs: Start / Stop** has separate start and stop buttons.
-- **Inputs**: signal monitor, a button per source, and a cycle button for each input.
-- **Video Encoder / Audio Encoder**: bitrate steps and ± buttons for the first encoder.
-- **SCTE-35**: Splice Insert 30 s, PPO Start, PPO End, Cancel, and monitors for the last cue.
+- **Outputs**: a toggle for every output (green running, yellow starting, red error), with an icon for its protocol (SRT, ZIXI, RTMP, RTSP, WHIP, HTTP, UDP, REC). Unnamed outputs are listed as "Output N". Start All, Stop All and an overall status button. **Outputs: Start / Stop** has separate start and stop buttons.
+- **Inputs**: for each input the device reports, a signal monitor, a button for every source it supports (SDI, HDMI, Auto, TPG) and a cycle button.
+- **Video Encoder N / Audio Encoder N**: a set per encoder: bitrate steps and ± buttons.
+- **SCTE-35 Encoder N**: a set per SCTE-35 encoder: PPO Start, PPO End, Splice Insert 30 s and 60 s (no pre-roll) and Cancel, aimed at that encoder. **SCTE-35** has monitors for the last cue and test decoders.
 - **Monitoring**: device name and IP, temperature, power (Max), On Air, audio levels per input.
 - **Thumbnails** and **Mosaic: Input N (4 x 3)**: live pictures; place the 12 Mosaic tiles in a 4 x 3 block.
 - **Device**: Refresh Now, and Reboot, which only fires after a 2 second hold.
+
+The input and overall-status feedbacks have a **Show status text** option. Presets turn it off so the icon stays visible and only the colour changes.
 
 ### Example layouts
 

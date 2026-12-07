@@ -2,6 +2,7 @@ const INPUT_TYPE_LABELS = {
 	input_sdi: 'SDI',
 	input_hdmi: 'HDMI',
 	input_tpg: 'TPG',
+	input_auto: 'Auto',
 }
 
 const MODEL_CAPABILITIES = {

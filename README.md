@@ -11,7 +11,8 @@ Requires Node 22 and Yarn 1.
 ```bash
 yarn install
 yarn test        # unit tests (node:test, mocked device)
-yarn lint        # ESLint + Prettier
+yarn lint        # ESLint
+yarn format:check # verify Prettier formatting
 yarn companion-module-check   # Bitfocus manifest and licence checks
 yarn package     # builds videon-liveedge-<version>.tgz
 ```
