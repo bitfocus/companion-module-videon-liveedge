@@ -138,7 +138,8 @@ module.exports = {
 				callback: (feedback) => {
 					const hw = String(feedback.options.hw || '0')
 					const detected = Boolean(this.STATE?.[`in_channel_${hw}_detected`])
-					const currentInputValue = String(this.STATE?.[`in_channel_${hw}_video_input`] || '')
+					// The source chosen on the device (Auto stays Auto, whatever connector it picked).
+					const currentInputValue = String(this.STATE?.[`in_channel_${hw}_video_input_setting`] || '')
 						.trim()
 						.toUpperCase()
 					const targetInputType = String(feedback.options.targetInputType || 'Unknown').trim() || 'Unknown'
@@ -154,6 +155,34 @@ module.exports = {
 						color: white,
 						bgcolor: isActive ? green : red,
 					})
+				},
+			},
+			InputSourceIs: {
+				type: 'boolean',
+				name: 'Input: Source Is',
+				description:
+					'True when the input is using the chosen source; on Auto, the connector Auto picked (e.g. to show an SDI or HDMI icon)',
+				defaultStyle: {},
+				options: [
+					HW_CHANNEL_OPTION,
+					{
+						type: 'dropdown',
+						label: 'Source',
+						id: 'source',
+						default: 'input_sdi',
+						choices: [
+							{ id: 'input_sdi', label: 'SDI' },
+							{ id: 'input_hdmi', label: 'HDMI' },
+							{ id: 'input_tpg', label: 'Test pattern (TPG)' },
+							{ id: 'input_auto', label: 'Auto' },
+						],
+					},
+				],
+				callback: (feedback) => {
+					const hw = String(feedback.options.hw || '0')
+					const setting = this.STATE?.[`in_channel_${hw}_info`]?.video_input?.value
+					const active = this.STATE?.[`in_channel_${hw}_active_source`] ?? setting
+					return active === feedback.options.source || setting === feedback.options.source
 				},
 			},
 			outStreamStatus: {
@@ -275,7 +304,6 @@ module.exports = {
 						id: 'threshold',
 						default: '-40',
 						useVariables: true,
-						regex: '-?\\d+(\\.\\d+)?',
 					},
 				],
 				callback: async (feedback, context) => {

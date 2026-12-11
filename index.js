@@ -45,6 +45,7 @@ class MaxInstance extends InstanceBase {
 	}
 
 	async destroy() {
+		this._destroyed = true
 		this.closeConnection()
 		this.log('debug', 'destroy')
 	}

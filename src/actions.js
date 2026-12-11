@@ -43,7 +43,6 @@ function createKbpsOption(id, label, defaultValue) {
 		id,
 		default: defaultValue,
 		useVariables: true,
-		regex: '\\d+',
 	}
 }
 
@@ -189,7 +188,6 @@ function scte35SpliceOptions(inputChoices, scte35EncoderChoices) {
 			id: 'segmentation_duration_seconds',
 			default: '60',
 			useVariables: true,
-			regex: '\\d+(\\.\\d+)?',
 			isVisible: (options) =>
 				options.buildTimeSignalDescriptor === true &&
 				options.segmentation_duration_mode !== 'exclude' &&
@@ -295,7 +293,6 @@ function scte35SpliceOptions(inputChoices, scte35EncoderChoices) {
 			id: 'segment_num',
 			default: '2',
 			useVariables: true,
-			regex: '\\d+',
 			isVisible: (options) =>
 				options.buildTimeSignalDescriptor === true &&
 				(options.scte35_type === 'Provider Placement Opportunity Start' ||
@@ -307,7 +304,6 @@ function scte35SpliceOptions(inputChoices, scte35EncoderChoices) {
 			id: 'segments_expected',
 			default: '0',
 			useVariables: true,
-			regex: '\\d+',
 			isVisible: (options) =>
 				options.buildTimeSignalDescriptor === true &&
 				(options.scte35_type === 'Provider Placement Opportunity Start' ||
@@ -721,11 +717,21 @@ module.exports = {
 					scte35_duration_seconds: String(durVal),
 					scte35_last_command: 'Splice Insert',
 					scte35_last_command_detail: `${durVal}s`,
-					scte35_cue_short: `Splice ${durVal}s`,
-					scte35_segment_short: `Splice ${durVal}s`,
+					// The duration is the second line (detail / event), so it isn't repeated here.
+					scte35_cue_short: 'Splice Insert',
+					scte35_segment_short: 'Splice Insert',
 				})
 			} else if (type === 'Cancel') {
-				publishScteState({ scte35_last_command: 'Cancel', scte35_last_command_detail: '', scte35_cue_short: 'Cancel' })
+				// Cancel ends any pending cue, so SEGMENT and the segmentation-type feedback stop showing it as open.
+				publishScteState({
+					scte35_last_command: 'Cancel',
+					scte35_last_command_detail: '',
+					scte35_cue_short: 'Cancel',
+					scte35_segment_short: 'Cancelled',
+					scte35_segmentation_type_id: 'Cancelled',
+					scte35_segmentation_event_id_hex: '',
+					scte35_duration_seconds: '',
+				})
 			} else {
 				applyDecodedScte35Descriptor(decoded)
 			}
@@ -909,7 +915,6 @@ module.exports = {
 						id: 'intervalValue',
 						default: '2',
 						useVariables: true,
-						regex: '\\d+(\\.\\d+)?',
 					},
 				],
 				callback: async (event) => {

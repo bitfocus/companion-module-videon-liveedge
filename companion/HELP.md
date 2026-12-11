@@ -58,23 +58,24 @@ On a Max, the thumbnail and audio feedbacks have an **Input** option for each in
 
 Device: `device_ip`, `device_name`, `serial_number`, `mac_address`, `healthInfoSomTemp` (°C), `healthInfo12vW` (W, Max), `module_version`.
 System (newer firmware): `device_type`, `firmware_version`, `system_version`, `health_status`, `health_warnings`, `cpu_temperature`, `cpu_percent`.
-Inputs: `in_channel_0_detected_format`, `in_channel_0_video_input`, `in_channel_0_detected` (and `in_channel_1_…` on Max).
+Inputs: `in_channel_0_format` (e.g. 1080p60), `in_channel_0_detected_format`, `in_channel_0_video_input` (the connector in use; on Auto, the one Auto picked), `in_channel_0_video_input_setting` (the chosen source, e.g. Auto), `in_channel_0_detected` (and `in_channel_1_…` on Max).
+Device: `device_name_short` (the name cut to fit one line).
 Audio: `audio_level_summary`, `audio_level_ch1_db_200ms`, `audio_level_ch2_db_5s` and per input `in_channel_1_audio_level_summary` etc.
 SCTE-35: `scte35_cue_short` and `scte35_segment_short` (short forms for buttons, "No cue yet" until the first cue), `scte35_last_command`, `scte35_last_command_detail`, `scte35_segmentation_type_id`, `scte35_segmentation_event_id_hex`, `scte35_duration_seconds` and more.
 Outputs and encoders: `out_stream_ids`, `out_streams_info`, `vid_encoder_info`, `aud_encoder_info` (JSON, for advanced use).
 
 ### Presets
 
-Presets appear once the module has connected and are rebuilt whenever the device's outputs, inputs or encoders change. Control buttons carry icons in Videon's colours; encoder and input numbers are shown small in orange in the top-right corner.
+Presets appear once the module has connected and are rebuilt whenever the device's outputs, inputs or encoders change. Companion lists groups alphabetically, so each group name starts with a number to keep them in working order. Encoder keys show the encoder's name (or its ID if it has none) across the top; input keys show IN 0, IN 1.
 
-- **Outputs**: a toggle for every output (green running, yellow starting, red error), with an icon for its protocol (SRT, ZIXI, RTMP, RTSP, WHIP, HTTP, UDP, REC). Unnamed outputs are listed as "Output N". Start All, Stop All and an overall status button. **Outputs: Start / Stop** has separate start and stop buttons.
-- **Inputs**: for each input the device reports, a signal monitor, a button for every source it supports (SDI, HDMI, Auto, TPG) and a cycle button.
-- **Video Encoder N / Audio Encoder N**: a set per encoder: bitrate steps and ± buttons.
-- **SCTE-35 Encoder N**: a set per SCTE-35 encoder: PPO Start, PPO End, Splice Insert 30 s and 60 s (no pre-roll) and Cancel, aimed at that encoder. **SCTE-35** has monitors for the last cue and test decoders.
-  The general **SCTE-35** group has **LAST CUE** and **SEGMENT** monitors (the last cue sent or decoded from Companion; "No cue yet" until then; cues sent from elsewhere are not shown) and two **DECODE** test buttons that decode a sample PPO Start / End cue into the variables without sending anything to the device.
-- **Monitoring**: device name and IP, temperature, power (Max), On Air, audio levels per input.
-- **Thumbnails** and **Mosaic: Input N (4 x 3)**: live pictures; place the 12 Mosaic tiles in a 4 x 3 block.
-- **Device**: Refresh Now, and Reboot, which only fires after a 2 second hold.
+- **1. Inputs**: a row per input: a signal key (green with signal, red without; it shows the connector in use and a short format such as 1080p60), a button for every source the input supports (SDI, HDMI, Auto, TPG), a cycle button and a live thumbnail. On Auto, the signal and cycle keys show the connector Auto picked, and the Auto button stays lit.
+- **2. Video Encoder N**: 4 to 12 Mbps, ±1 Mbps and ±1 kbps.
+- **3. Audio Encoder N**: 96 to 256 kbps, with a speaker and the codec (AAC or OPUS).
+- **4. SCTE-35 Encoder N**: PPO Start, PPO End, Splice Insert 15, 30, 60 and 90 s (no pre-roll) and Cancel, aimed at that encoder.
+- **5. Outputs**: a toggle for every output (green running, yellow starting, red error), with an icon for its protocol (SRT, ZIXI, RTMP, RTSP, WHIP, HTTP, UDP, REC); long names wrap to two lines. Start All, Stop All and OUTPUTS, an overall status key (green all running, black all off, orange mixed). **5. Outputs: Start / Stop** has separate start and stop buttons.
+- **6. Device**: Refresh Now, Reboot (2 second hold), and on newer firmware Restart Encoder (2 second hold) and Reset Settings (5 second hold).
+- **7. Monitoring**: device name and IP, temperature, power (Max), CPU load and health (newer firmware), On Air, audio levels per input, and SCTE-35: **LAST CUE** and **SEGMENT** monitors (the last cue sent or decoded from Companion; "No cue yet" until then; cues sent from elsewhere are not shown) and two **DECODE** test buttons that decode a sample PPO Start / End cue into the variables without sending anything to the device.
+- **8. Mosaic: Input N (4 x 3)**: twelve keys that together show one live input; place them in a 4 x 3 block.
 
 The input and overall-status feedbacks have a **Show status text** option. Presets turn it off so the icon stays visible and only the colour changes.
 
@@ -96,7 +97,7 @@ Drag these presets into place to build a working page quickly.
 | --------- | -------------- | ------------ | --------------- | --------------- | ----------------- | --------------- | ------------------ | ------------- |
 | **Row 1** | Start All      | Stop All     | Toggle output 1 | Toggle output 2 | Toggle output 3   | Toggle output 4 | Overall Status     | On Air        |
 | **Row 2** | Input 0 Signal | Input 0 SDI  | Input 0 TPG     | Input 0 Cycle   | Input 1 Signal    | Input 1 SDI     | Input 1 TPG        | Input 1 Cycle |
-| **Row 3** | Video 4 Mbps   | Video 8 Mbps | Video 12 Mbps   | Video -1 Mbps   | Video +1 Mbps     | Audio 128k      | Audio -64k         | Audio +64k    |
+| **Row 3** | Video 4 Mbps   | Video 8 Mbps | Video 12 Mbps   | Video -1 Mbps   | Video +1 Mbps     | Audio 96k       | Audio 128k         | Audio 192k    |
 | **Row 4** | Splice 30 s    | PPO Start    | PPO End         | SCTE Cancel     | Last SCTE Command | Temperature     | Device Name and IP | Reboot        |
 
 **Stream Deck XL / 32 keys: picture wall (Max)**

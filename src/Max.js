@@ -6,7 +6,6 @@ const SLOW_TIMEOUT_MS = 15000
 const SYSTEM_API_PORT = 8091
 /** Videon Supervisor (newer firmware): system control and health on port 8080. */
 const SUPERVISOR_PORT = 8080
-const AUTH_RETRY_STATUSES = [401, 403, 404]
 
 function failed(response) {
 	return { status: 'failed', response: String(response) }
@@ -28,20 +27,16 @@ function describeError(error) {
 class Max {
 	constructor(instance, config, options = {}) {
 		this.instance = instance
-		this.session = null
 		this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
 		this.slowTimeoutMs = Math.max(this.timeoutMs, options.slowTimeoutMs ?? SLOW_TIMEOUT_MS)
 		this.supervisorPort = options.supervisorPort ?? SUPERVISOR_PORT
 		this._abortController = new AbortController()
-		this._authPromise = null
 		this.updateConfig(config)
 	}
 
 	updateConfig(config) {
 		const host = String(config.host || '').trim()
 		this.config = config
-		this.authRequired = Boolean(config.auth_required)
-		this.authPassword = config.auth_password
 		this.supervisorToken = String(config.supervisor_token || '').trim()
 		this.baseUrls = {
 			api: `http://${host}:${config.port}/v2`,
@@ -133,51 +128,6 @@ class Max {
 		}
 	}
 
-	/** Concurrent requests that hit an auth failure share one login attempt. */
-	authenticate() {
-		if (!this._authPromise) {
-			this._authPromise = this._login().finally(() => {
-				this._authPromise = null
-			})
-		}
-		return this._authPromise
-	}
-
-	async _login() {
-		try {
-			const { response, result } = await this._withSignal(async (signal) => {
-				const response = await fetch(`${this.baseUrl}/authenticator/login`, {
-					method: 'POST',
-					headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-					body: new URLSearchParams({ password_provided: this.authPassword || '' }),
-					signal,
-				})
-				return { response, result: await response.json().catch(() => ({})) }
-			})
-
-			if (result.login !== 'success') {
-				this.session = null
-				this.instance.log('error', 'auth: Failed to authenticate with password')
-				return false
-			}
-
-			const cookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : []
-			if (cookies.length !== 1) {
-				this.session = null
-				this.instance.log('error', `auth: Unexpected cookie response (${cookies.length} cookies)`)
-				return false
-			}
-
-			this.session = cookies[0]
-			this.instance.log('info', 'auth: Successful authentication')
-			return true
-		} catch (error) {
-			this.session = null
-			if (!this.destroyed) this.instance.log('error', `auth: login failed: ${describeError(error)}`)
-			return false
-		}
-	}
-
 	async request(target, path, options = {}) {
 		const method = options.method || 'GET'
 		const url = `${this.baseUrls[target] ?? this.baseUrls.api}${path}`
@@ -190,21 +140,13 @@ class Max {
 			this._withSignal(
 				async (signal) => {
 					const response = await fetch(url, this.buildFetchOptions(method, options.body, signal, target))
-					if (this.shouldRetryAuth(response.status)) {
-						await response.body?.cancel().catch(() => {})
-						return { retryAuth: true }
-					}
 					return options.binary ? this.parseBinaryResponse(response, url) : this.parseResponse(response, url)
 				},
 				options.slow ? this.slowTimeoutMs : this.timeoutMs,
 			)
 
 		try {
-			let result = await send()
-			if (result.retryAuth) {
-				result = (await this.authenticate()) ? await send() : failed('Authentication failed')
-			}
-			return result.retryAuth ? failed('Authentication rejected by device') : result
+			return await send()
 		} catch (error) {
 			const message = describeError(error)
 			if (!this.destroyed) this.instance.log('debug', `api call failed for ${method} ${url}: ${message}`)
@@ -215,10 +157,6 @@ class Max {
 	buildFetchOptions(method, body, signal, target = 'api') {
 		const headers = {}
 		let requestBody
-
-		if (this.session) {
-			headers.Cookie = this.session
-		}
 
 		if (this.supervisorToken && target.startsWith('supervisor')) {
 			headers.Authorization = `Bearer ${this.supervisorToken}`
@@ -235,10 +173,6 @@ class Max {
 			body: requestBody,
 			signal,
 		}
-	}
-
-	shouldRetryAuth(statusCode) {
-		return this.authRequired && AUTH_RETRY_STATUSES.includes(statusCode)
 	}
 
 	httpFailure(response, url) {

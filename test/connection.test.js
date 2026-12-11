@@ -45,34 +45,6 @@ test('destroy aborts in-flight requests immediately', async (t) => {
 	assert.equal((await client.get('/anything')).response, 'Connection closed')
 })
 
-test('client authenticates once and retries on 401', async (t) => {
-	let loggedIn = false
-	let logins = 0
-	const device = await startMockDevice({
-		'POST /v2/authenticator/login': () => {
-			logins += 1
-			loggedIn = true
-			return { json: { login: 'success' }, headers: { 'Set-Cookie': 'session=abc' } }
-		},
-		'GET /v2/secure': (req) =>
-			loggedIn && req.headers.cookie === 'session=abc' ? { json: { ok: true } } : { status: 401 },
-	})
-	t.after(device.close)
-	const client = new Max(logger, {
-		host: '127.0.0.1',
-		port: device.port,
-		auth_required: true,
-		auth_password: 'pw',
-	})
-
-	const results = await Promise.all([client.get('/secure'), client.get('/secure')])
-	assert.deepEqual(
-		results.map((r) => r.response),
-		[{ ok: true }, { ok: true }],
-	)
-	assert.equal(logins, 1)
-})
-
 test('connects, publishes variables and generates choices from discovery', async (t) => {
 	const device = await startMockDevice()
 	t.after(device.close)

@@ -64,7 +64,7 @@ test('Node on Supervisor firmware: identity, versions, CPU temperature and healt
 	assert.equal(v.cpu_temperature, '61.9')
 	assert.equal(v.cpu_percent, '54.4')
 	assert.equal(v.healthInfoSomTemp, '61.9', 'a Node reports its CPU package temperature')
-	assert.equal(v.health_status, 'degraded')
+	assert.equal(v.health_status, 'Degraded')
 	assert.equal(v.health_warnings, 'ntp_unsynchronized')
 })
 

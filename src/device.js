@@ -9,6 +9,29 @@ const NOT_CONNECTED = { status: 'failed', response: 'Not connected' }
 const badgedIcons = new Map()
 /** How often to look again for Videon Supervisor on a device that didn't have it (e.g. after a firmware update). */
 const SUPERVISOR_RECHECK_MS = 10 * 60 * 1000
+/** Failed Supervisor checks in a row before a device that had Supervisor is treated as not having it. */
+const SUPERVISOR_FAILURE_LIMIT = 3
+/** Per-input state keys (`in_channel_<hw>_<suffix>`) set from an input's detail. */
+const INPUT_STATE_SUFFIXES = [
+	'info',
+	'video_input',
+	'video_input_setting',
+	'detected_format',
+	'format',
+	'detected',
+	'ID',
+	'sources',
+	'active_source',
+]
+
+/** The connector an input's status says it is using (VIDEO_IN_SDI -> input_sdi). */
+function activeSourceFromStatus(status) {
+	const type = String(status?.video?.input_type || '').toUpperCase()
+	if (type.includes('HDMI')) return 'input_hdmi'
+	if (type.includes('SDI')) return 'input_sdi'
+	if (type.includes('TPG') || type.includes('PATTERN')) return 'input_tpg'
+	return null
+}
 
 function safeJsonString(value) {
 	if (value === undefined) return ''
@@ -18,6 +41,22 @@ function safeJsonString(value) {
 	} catch {
 		return String(value)
 	}
+}
+
+/** Device names on monitor keys are cut to what fits on one line. */
+const DEVICE_NAME_SHORT_LENGTH = 15
+
+/** 'degraded' -> 'Degraded', 'ok' -> 'OK'. */
+function capitalizeStatus(status) {
+	const text = String(status || '')
+	if (/^ok$/i.test(text)) return 'OK'
+	return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** 'FORMAT_1080p60' -> '1080p60'; no format -> 'No Signal'. */
+function shortFormat(format) {
+	const value = String(format || '').trim()
+	return !value || value === 'FORMAT_UNDEFINED' ? 'No Signal' : value.replace(/^FORMAT_/, '')
 }
 
 function formatFixed(value) {
@@ -74,6 +113,7 @@ const ENCODER_GROUPS = [
 		mapDetail: (detail, id) => ({
 			aud_encoder_id: id,
 			name: detail?.name,
+			codec: codecName(detail?.codec),
 			status: detail?.status,
 			bitrate: detail?.bitrate?.value ?? detail?.bitrate ?? null,
 			bitrate_mode: detail?.bitrate_mode?.value,
@@ -434,6 +474,17 @@ module.exports = {
 
 		const channelIds = (listResult.response?.in_channels || []).map((channel) => channel.in_channel_id)
 		const details = await fetchDetails(api, channelIds, (id) => `/in_channels/${id}`)
+		// On Auto, the status says which connector the device picked.
+		const autoPicks = new Map(
+			await Promise.all(
+				details
+					.filter((detail) => detail?.video_input?.value === 'input_auto')
+					.map(async (detail) => {
+						const status = await api.get(`/in_channels/${detail.in_channel_id}/status`)
+						return [detail.in_channel_id, status.status === 'success' ? activeSourceFromStatus(status.response) : null]
+					}),
+			),
+		)
 
 		this.STATE.in_channel_ids = channelIds
 		const hwChannels = []
@@ -445,8 +496,14 @@ module.exports = {
 
 			const detectedFormat = detail?.video_input?.detected_format?.value || 'FORMAT_UNDEFINED'
 			this.STATE[`in_channel_${hwChannel}_info`] = detail
-			this.STATE[`in_channel_${hwChannel}_video_input`] = this.formatInputTypeLabel(detail?.video_input?.value)
+			const setting = detail?.video_input?.value
+			// The connector in use: what Auto picked, or the chosen source.
+			const activeSource = (setting === 'input_auto' && autoPicks.get(detail.in_channel_id)) || setting
+			this.STATE[`in_channel_${hwChannel}_active_source`] = activeSource
+			this.STATE[`in_channel_${hwChannel}_video_input`] = this.formatInputTypeLabel(activeSource)
+			this.STATE[`in_channel_${hwChannel}_video_input_setting`] = this.formatInputTypeLabel(setting)
 			this.STATE[`in_channel_${hwChannel}_detected_format`] = detectedFormat
+			this.STATE[`in_channel_${hwChannel}_format`] = shortFormat(detectedFormat)
 			this.STATE[`in_channel_${hwChannel}_detected`] = detectedFormat !== 'FORMAT_UNDEFINED'
 			this.STATE[`in_channel_${hwChannel}_ID`] = detail?.in_channel_id
 			const sources = detail?.video_input?.possible_values
@@ -454,6 +511,13 @@ module.exports = {
 		}
 
 		if (details.length === channelIds.length) {
+			// Forget inputs the device no longer reports, so they stop getting thumbnails, presets and stale values.
+			for (const hw of this.STATE.in_channel_hw || []) {
+				if (hwChannels.includes(hw)) continue
+				for (const suffix of INPUT_STATE_SUFFIXES) delete this.STATE[`in_channel_${hw}_${suffix}`]
+				this._thumbnails.delete(hw)
+				this._liveNaming.delete(hw)
+			}
 			this.STATE.in_channel_hw = hwChannels.sort((a, b) => a - b)
 		}
 
@@ -496,6 +560,11 @@ module.exports = {
 		const info = await api.getSupervisor('/platform/info')
 		this._supervisorCheckedAt = now
 		if (info.status !== 'success' || !info.response?.data?.platform_info) {
+			// A device that has answered keeps Supervisor through brief outages (a reboot, a slow
+			// reply); only "not found" or several failures in a row mean it is really gone.
+			this._supervisorFailures = (this._supervisorFailures || 0) + 1
+			const gone = /\b404\b/.test(String(info.response)) || this._supervisorFailures >= SUPERVISOR_FAILURE_LIMIT
+			if (this._supervisor === true && !gone) return true
 			if (/\b401\b|\b403\b/.test(String(info.response)) && !this._supervisorAuthWarned) {
 				this._supervisorAuthWarned = true
 				this.log(
@@ -509,6 +578,7 @@ module.exports = {
 
 		if (this._supervisor !== true) this.log('info', 'Using Videon Supervisor for system info and control')
 		this._supervisor = true
+		this._supervisorFailures = 0
 		const platform = info.response.data.platform_info
 		const identity = platform.identity || {}
 		const isMax = /max/i.test(identity.device_type || '')
@@ -538,7 +608,7 @@ module.exports = {
 		this.STATE.cpu_percent = formatFixed(reading('cpu.total.utilization'))
 
 		const status = health?.response?.data || {}
-		this.STATE.health_status = status.status || ''
+		this.STATE.health_status = capitalizeStatus(status.status)
 		this.STATE.health_warnings = (status.warnings || []).join(', ')
 
 		// Max hardware health has the SoC temperature and 12 V power; a Node reports its CPU package.
@@ -552,6 +622,7 @@ module.exports = {
 		if (Array.isArray(list)) this.STATE.supervisor_apps = list.map((app) => app.slug).filter(Boolean)
 
 		this.warnOnDeviceTypeMismatch(identity.device_type)
+		this.setShortDeviceName()
 		return true
 	},
 
@@ -567,6 +638,13 @@ module.exports = {
 				`Device is a ${deviceType} but Model is set to ${configuredMax ? 'Max' : 'Node'}; please update the Model.`,
 			)
 		}
+	},
+
+	/** One-line form of the device name for monitor keys. */
+	setShortDeviceName() {
+		this.STATE.device_name_short = String(this.STATE.device_name || '')
+			.slice(0, DEVICE_NAME_SHORT_LENGTH)
+			.trimEnd()
 	},
 
 	async refreshSystemInfo() {
@@ -614,6 +692,7 @@ module.exports = {
 			} else {
 				this.STATE.mac_address = info.mac_address || ''
 			}
+			this.setShortDeviceName()
 		}
 
 		if (networkResponse?.status === 'success' && networkResponse.response) {
@@ -680,7 +759,12 @@ module.exports = {
 
 		const result = await this.updateResource(`/in_channels/${id}`, `input channel ${id}`, mutator, config)
 		if (result.status === 'success' && result.config) {
-			this.STATE[`in_channel_${hwChannel}_video_input`] = this.formatInputTypeLabel(result.config?.video_input?.value)
+			// Until the next poll says which connector Auto picks, show the new setting.
+			const setting = result.config?.video_input?.value
+			this.STATE[`in_channel_${hwChannel}_info`] = result.config
+			this.STATE[`in_channel_${hwChannel}_active_source`] = setting
+			this.STATE[`in_channel_${hwChannel}_video_input`] = this.formatInputTypeLabel(setting)
+			this.STATE[`in_channel_${hwChannel}_video_input_setting`] = this.formatInputTypeLabel(setting)
 		}
 
 		return result
@@ -794,21 +878,27 @@ module.exports = {
 		return null
 	},
 
+	/**
+	 * Draw every icon ID that a preset is still showing as text, then set the presets again.
+	 * Presets published while drawing (e.g. encoders found mid-draw) add their misses to a
+	 * fresh set, so keep going until a pass leaves nothing undrawn.
+	 */
 	async drawMissingBadges() {
 		if (this._drawingBadges) return
 		this._drawingBadges = true
 		try {
-			const connection = this.connection
-			for (const key of this._badgeMisses) {
-				const [icon, ...rest] = key.split('|')
-				if (!badgedIcons.has(key) && ICONS[icon]) {
-					badgedIcons.set(key, await drawBadge(ICONS[icon], rest.join('|')))
+			while (this._badgeMisses?.size > 0 && !this._destroyed) {
+				const misses = this._badgeMisses
+				this._badgeMisses = new Set()
+				for (const key of misses) {
+					if (badgedIcons.has(key)) continue
+					const [icon, ...rest] = key.split('|')
+					// An unknown icon or a character without a glyph is stored as null: text it stays.
+					badgedIcons.set(key, ICONS[icon] ? await drawBadge(ICONS[icon], rest.join('|')) : null)
 					// Image work is CPU-bound: give polling and actions a turn between icons.
 					await new Promise((resolve) => setImmediate(resolve))
 				}
-			}
-			if (this.connection === connection) {
-				this._badgeMisses = new Set()
+				if (this._destroyed) break
 				this.setPresetDefinitions(this.presets())
 			}
 		} catch (error) {

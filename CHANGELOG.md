@@ -10,10 +10,30 @@
 - Optional Supervisor access token setting for units with sign-in turned on.
 - A warning names the real device type when the Model setting doesn't match it.
 - Older firmware without Supervisor keeps working through the previous endpoints.
+- Preset groups now list in working order (1. Inputs, 2. Video, 3. Audio, 4. SCTE-35, 5. Outputs, 6. Device, 7. Monitoring, 8. Mosaic); Companion sorts groups A-Z, so each name starts with a number.
+- Inputs: each input has a headed row with its signal, source buttons and live thumbnail. The signal key shows the selected connector (SDI, HDMI or test pattern) and a short format such as 1080p60.
+- Audio encoder presets show a speaker with the codec (AAC or OPUS) and the encoder name at the top, like the video presets; the ±64 kbps presets are removed.
+- Video encoders get +1 / −1 kbps presets alongside ±1 Mbps, and their keys show the encoder name (one line, in capitals) instead of its ID.
+- Audio and SCTE-35 encoder keys also show the encoder name instead of its ID (the ID is used when an encoder has no name).
+- Output names on keys wrap to at most two lines; the overall OUTPUTS key has its label in the icon.
+- Monitoring: SCTE-35 monitors and decode tests move here; the device name fits on one line, CPU and health readouts sit higher and larger, health status is capitalised, and the audio monitor uses a speaker icon.
+- Refresh shows REFRESH and Reset Settings shows HOLD FOR 5s.
+- SCTE-35 Splice Insert presets for 15 s and 90 s, alongside 30 s and 60 s.
+- Cycle Source shows small HDMI and SDI connectors joined by two matching curved arrows, and its text stays on one line under the icon.
+- On Auto, an input shows the connector Auto picked (e.g. SDI) on the Cycle Source and Signal keys; the Auto source button stays lit. The input's video_input variable now names the connector in use.
+- New variables: device_name_short, in_channel_N_format and in_channel_N_video_input_setting (the chosen source, e.g. Auto).
 - A reboot or reset that the device doesn't answer (it goes down mid-request) is reported as requested, not as a failure.
 - Encoder and output actions with nothing selected say so, instead of a misleading "does not expose bitrate" error.
 - Encoder and input IDs (and HOLD) are drawn into the preset icons, centred at the top with space below the icon's outline, so they look the same in every Companion version; Companion's top-centred text is used until they're drawn.
-- SCTE-35 monitor presets are labelled LAST CUE and SEGMENT, read "No cue yet" until the first cue, and show short readouts from the new `scte35_cue_short` / `scte35_segment_short` variables; the test buttons are labelled PPO START / PPO END. Long drawn labels shrink to fit. The monitor artwork is compact (label, small cue marker) so the readout has the lower part of the key.
+- SCTE-35 monitor presets are labelled LAST CUE and SEGMENT, read "No cue yet" until the first cue, and show short readouts from the new `scte35_cue_short` / `scte35_segment_short` variables; the test buttons are labelled PPO START / PPO END. Long drawn labels shrink to fit. The monitor artwork is compact (label, small cue marker) so the readout has the lower part of the key. Drawn labels sit a little lower under the outline, readouts sit clear of the bottom edge, and Splice Insert no longer repeats its duration.
+- A device with Supervisor stays on Supervisor through a reboot or a slow reply; only a "not found" or three failed checks in a row switch it to the older endpoints (previously one timeout did, for 10 minutes).
+- Encoder and input IDs found while icons are still being drawn are drawn too, instead of staying as text.
+- A refresh asked for by an action while a poll is running now runs as soon as that poll ends, so buttons update straight away.
+- Inputs the device stops reporting are forgotten: no more thumbnail and audio requests or stale values for them.
+- SCTE-35 Cancel also clears SEGMENT and the segmentation-type feedback.
+- Options that accept variables no longer have a digits-only pattern, so a `$(variable)` isn't shown as invalid.
+- List and object variables (input, output and encoder IDs and info) are published as JSON text.
+- Removed unused password-login code.
 
 ## 2.3.0
 

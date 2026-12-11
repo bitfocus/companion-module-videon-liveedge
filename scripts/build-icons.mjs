@@ -99,10 +99,11 @@ const glyph = {
 	videoFrame: () =>
 		`<rect x="16" y="17" width="34" height="24" rx="6" fill="none" stroke="${C.light}" stroke-width="3"/>` +
 		tri(34, 29, 11),
-	audioBars: () =>
-		[8, 16, 24, 14, 20]
-			.map((h, i) => line(20 + i * 8, 38, 20 + i * 8, 38 - h, i === 2 ? C.orange : C.light, 4.5))
-			.join(''),
+	// Loudspeaker: box and cone on the left, two sound waves (the inner one orange).
+	speaker: (cx = 36) =>
+		`<path d="M${cx - 16} 19 H${cx - 9} L${cx + 1} 10 V38 L${cx - 9} 29 H${cx - 16} Z" fill="${C.light}" stroke="${C.light}" stroke-width="2" stroke-linejoin="round"/>` +
+		`<path d="M${cx + 7} 18 A9 9 0 0 1 ${cx + 7} 30" fill="none" stroke="${C.orange}" stroke-width="3.5" stroke-linecap="round"/>` +
+		`<path d="M${cx + 12} 12 A16 16 0 0 1 ${cx + 12} 36" fill="none" stroke="${C.light}" stroke-width="3.5" stroke-linecap="round"/>`,
 	bnc: () =>
 		ring(36, 25, 14) +
 		ring(36, 25, 6, C.orange, 3) +
@@ -122,6 +123,36 @@ const glyph = {
 		tri(50, 18, 9) +
 		`<path d="M50 25 A14 14 0 0 1 24 32" fill="none" stroke="${C.light}" stroke-width="3.5" stroke-linecap="round"/>` +
 		`<g transform="rotate(180 22 32)">${tri(22, 32, 9)}</g>`,
+	// Small HDMI (left) and SDI (right) connectors on one circle, joined by two equal arcs that
+	// run clockwise; each arrowhead points along the arc where it ends.
+	swapConnectors: () => {
+		const cx = 36
+		const cy = 25
+		const r = 19
+		const at = (art, scale, x, y) =>
+			`<g transform="translate(${x - 36 * scale} ${y - 25 * scale}) scale(${scale})">${art}</g>`
+		const point = (deg) => [cx + r * Math.cos((deg * Math.PI) / 180), cy + r * Math.sin((deg * Math.PI) / 180)]
+		const arrow = (from, to) => {
+			const [x1, y1] = point(from)
+			const [x2, y2] = point(to)
+			const rad = (to * Math.PI) / 180
+			const [dx, dy] = [-Math.sin(rad), Math.cos(rad)] // clockwise tangent at the end
+			const [nx, ny] = [-dy, dx]
+			const head = 8
+			const half = 4.5
+			const tip = [x2 + dx * head, y2 + dy * head]
+			return (
+				`<path d="M${x1.toFixed(2)} ${y1.toFixed(2)} A${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}" fill="none" stroke="${C.light}" stroke-width="3" stroke-linecap="round"/>` +
+				`<path d="M${tip[0].toFixed(2)} ${tip[1].toFixed(2)} L${(x2 + nx * half).toFixed(2)} ${(y2 + ny * half).toFixed(2)} L${(x2 - nx * half).toFixed(2)} ${(y2 - ny * half).toFixed(2)} Z" fill="${C.light}" stroke="${C.light}" stroke-width="1" stroke-linejoin="round"/>`
+			)
+		}
+		return (
+			arrow(214, 308) + // over the top, HDMI -> SDI
+			arrow(34, 128) + // under the bottom, SDI -> HDMI
+			at(glyph.hdmi(), 0.34, cx - r, cy) +
+			at(glyph.bnc(), 0.42, cx + r, cy)
+		)
+	},
 	wave: () =>
 		`<path d="M8 25 C 15 8, 22 8, 29 25 S 43 42, 50 25 S 60 14, 64 20" fill="none" stroke="${C.light}" stroke-width="3.5" stroke-linecap="round"/>` +
 		`<circle cx="64" cy="20" r="4" fill="${C.orange}"/>`,
@@ -201,13 +232,26 @@ const protocol = {
  * leaving the lower 60% of the key for the readout Companion writes from variables.
  */
 const scteReadout = (marker) =>
-	line(16, 29, 33, 29, C.grey, 3.5) +
-	line(39, 29, 56, 29, C.grey, 3.5) +
-	line(36, 25, 36, 32, marker, 2.5) +
-	triDown(36, 21.5, 8, marker)
+	line(16, 31.5, 33, 31.5, C.grey, 3.5) +
+	line(39, 31.5, 56, 31.5, C.grey, 3.5) +
+	line(36, 27.5, 36, 34.5, marker, 2.5) +
+	triDown(36, 24, 8, marker)
 
 const full = (art, labelText, labelFill) =>
 	`<g transform="translate(5.8 11) scale(0.84)">${art}</g>` + label(labelText, labelFill)
+
+/**
+ * Monitor artwork kept small in the upper middle, so the drawn ID sits above it and
+ * Companion's readout text has the lower part of the key.
+ */
+const compact = (art, scale = 0.5, y = 17) =>
+	`<g transform="translate(${36 - 36 * scale} ${y}) scale(${scale})">${art}</g>`
+
+/** Speaker with the codec name beside it, for the audio encoder presets. */
+const audioCodec = (codec) =>
+	codec
+		? glyph.speaker(19) + text(codec, 54, 29.5, codec.length > 3 ? 11 : 13, { family: COND, weight: 800, spacing: 0.4 })
+		: glyph.speaker(36)
 
 const cancelMark = line(10, 10, 20, 20, C.orange, 3.5) + line(20, 10, 10, 20, C.orange, 3.5)
 
@@ -232,20 +276,35 @@ const ICONS = {
 	src_hdmi: full(glyph.hdmi(), 'HDMI'),
 	src_tpg: full(glyph.colourBars(), 'TPG'),
 	src_auto: full(glyph.auto(), 'AUTO'),
-	src_cycle: glyph.cycle(),
+	src_cycle: glyph.swapConnectors(),
 	input_signal: glyph.wave(),
+	// input signal monitor: the connector in use (set by feedback), small, under the drawn "IN n"
+	in_signal: compact(glyph.wave()),
+	in_sdi: compact(glyph.bnc()),
+	in_hdmi: compact(glyph.hdmi()),
+	in_tpg: compact(glyph.colourBars()),
 	// encoders: Companion writes "#id" top right
 	...Object.fromEntries([4, 6, 8, 10, 12].map((m) => [`vbit_${m}`, full(glyph.videoFrame(), `${m} Mbps`)])),
 	vbit_up: full(glyph.videoFrame(), '+1 Mbps', C.orange),
 	vbit_down: full(glyph.videoFrame(), '−1 Mbps', C.orange),
-	...Object.fromEntries([96, 128, 192, 256].map((k) => [`abit_${k}`, full(glyph.audioBars(), `${k} kbps`)])),
-	abit_up: full(glyph.audioBars(), '+64 kbps', C.orange),
-	abit_down: full(glyph.audioBars(), '−64 kbps', C.orange),
+	vbit_up_1k: full(glyph.videoFrame(), '+1 kbps', C.orange),
+	vbit_down_1k: full(glyph.videoFrame(), '−1 kbps', C.orange),
+	// audio encoders: speaker and codec (AAC / OPUS, or none when unknown), bitrate below
+	...Object.fromEntries(
+		[
+			['aac', 'AAC'],
+			['opus', 'OPUS'],
+			['any', ''],
+		].flatMap(([id, codec]) =>
+			[96, 128, 192, 256].map((k) => [`abit_${id}_${k}`, full(audioCodec(codec), `${k} kbps`)]),
+		),
+	),
 	// SCTE-35: Companion writes the SCTE-35 encoder "#id" top right
 	scte_ppo_start: full(glyph.scte(C.orange), 'PPO START'),
 	scte_ppo_end: full(glyph.scte(C.violet), 'PPO END'),
-	scte_splice_30: full(glyph.scte(C.orange, true), 'SPLICE 30s'),
-	scte_splice_60: full(glyph.scte(C.orange, true), 'SPLICE 60s'),
+	...Object.fromEntries(
+		[15, 30, 60, 90].map((sec) => [`scte_splice_${sec}`, full(glyph.scte(C.orange, true), `SPLICE ${sec}s`)]),
+	),
 	scte_cancel: full(glyph.scte(C.grey) + cancelMark, 'CANCEL'),
 	scte_decode: full(glyph.scte(C.violet), 'DECODE'),
 	scte_last_cue: scteReadout(C.orange),
@@ -253,17 +312,20 @@ const ICONS = {
 	// monitoring: Companion writes the reading underneath
 	mon_temp: glyph.thermometer(),
 	mon_power: glyph.bolt(),
-	mon_device: glyph.device(),
-	mon_audio: glyph.audioBars(),
+	mon_device: compact(glyph.device(), 0.6, 3),
+	mon_audio: compact(glyph.speaker(36), 0.6, 4),
 	mon_on_air: glyph.onAir(),
-	mon_outputs: glyph.layers(),
+	mon_outputs: full(glyph.layers(), 'OUTPUTS'),
 	// device
-	refresh: `<circle cx="36" cy="32" r="24" fill="#E6E8EC" fill-opacity="0.82"/>` + mark('videon', 14, 10, 44, 44),
+	refresh:
+		`<circle cx="36" cy="28" r="19" fill="#E6E8EC" fill-opacity="0.82"/>` +
+		mark('videon', 19, 11, 34, 34) +
+		label('REFRESH'),
 	reboot: full(glyph.power(), 'REBOOT'),
 	restart_encoder: full(glyph.restart(), 'RESTART'),
 	reset_settings: full(glyph.reset(), 'RESET'),
-	mon_cpu: glyph.chip(),
-	mon_health: glyph.heartbeat(),
+	mon_cpu: compact(glyph.chip(), 0.55, 2),
+	mon_health: compact(glyph.heartbeat(), 0.6, 3),
 }
 
 function render(body) {

@@ -43,7 +43,9 @@ function toHexBytes(value, bytes) {
 }
 
 function buildDurationHex(seconds) {
-	const ticks = Math.max(0, Math.round(Number(seconds || 0) * 90000))
+	const value = Number(seconds || 0)
+	if (!Number.isFinite(value) || value < 0) throw new Error('Segmentation duration must be a number of seconds')
+	const ticks = Math.round(value * 90000)
 	return toHexBytes(ticks, 5)
 }
 

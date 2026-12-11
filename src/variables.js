@@ -5,12 +5,16 @@ const VARIABLES = [
 	['in_channel_ids', 'Input Channels (IDs)'],
 	['in_channel_0_detected_format', 'Channel 0 Detected Format'],
 	['in_channel_1_detected_format', 'Channel 1 Detected Format'],
+	['in_channel_0_format', 'Channel 0 Format (short, e.g. 1080p60)'],
+	['in_channel_1_format', 'Channel 1 Format (short, e.g. 1080p60)'],
 	['in_channel_0_ID', 'Channel 0 ID'],
 	['in_channel_1_ID', 'Channel 1 ID'],
 	['in_channel_0_info', 'In Channel 0 Info'],
 	['in_channel_1_info', 'In Channel 1 Info'],
-	['in_channel_0_video_input', 'In Channel 0 Video Input'],
-	['in_channel_1_video_input', 'In Channel 1 Video Input'],
+	['in_channel_0_video_input', 'In Channel 0 Video Input (in use; on Auto, the one Auto picked)'],
+	['in_channel_1_video_input', 'In Channel 1 Video Input (in use; on Auto, the one Auto picked)'],
+	['in_channel_0_video_input_setting', 'In Channel 0 Video Input Setting (e.g. Auto)'],
+	['in_channel_1_video_input_setting', 'In Channel 1 Video Input Setting (e.g. Auto)'],
 	['in_channel_0_detected', 'Channel 0 Detected'],
 	['in_channel_1_detected', 'Channel 1 Detected'],
 	['vid_encoder_ids', 'Video Encoders ID'],
@@ -28,6 +32,7 @@ const VARIABLES = [
 	['platform_info', 'Platform Info'],
 	['mac_address', 'MAC Address'],
 	['device_name', 'Device Name'],
+	['device_name_short', 'Device Name (short, one line)'],
 	['serial_number', 'Serial Number'],
 	['device_type', 'Device Type'],
 	['firmware_version', 'Firmware (Daemon) Version'],
@@ -74,10 +79,11 @@ const VARIABLES = [
 
 const VARIABLE_DEFINITIONS = VARIABLES.map(([variableId, name]) => ({ variableId, name }))
 
-function sameValue(a, b) {
-	if (a === b) return true
-	if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
-	return JSON.stringify(a) === JSON.stringify(b)
+/** Variable values must be string, number or boolean: lists and objects are published as JSON text. */
+function toVariableValue(value) {
+	if (value === undefined || value === null) return undefined
+	if (typeof value === 'object') return JSON.stringify(value)
+	return value
 }
 
 module.exports = {
@@ -92,13 +98,13 @@ module.exports = {
 		let changed = false
 
 		for (const { variableId } of VARIABLE_DEFINITIONS) {
-			const value = this.STATE[variableId]
-			if (last && sameValue(last[variableId], value)) continue
+			const value = toVariableValue(this.STATE[variableId])
+			if (last && last[variableId] === value) continue
 			changes[variableId] = value
 			changed = true
 		}
 
-		this._lastVariableValues = { ...last, ...structuredClone(changes) }
+		this._lastVariableValues = { ...last, ...changes }
 		if (changed) this.setVariableValues(changes)
 	},
 }

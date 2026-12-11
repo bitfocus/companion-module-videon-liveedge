@@ -260,7 +260,17 @@ test('presets are grouped, use known actions, and reboot needs a hold', async (t
 	const presets = instance.presets()
 	const categories = [...new Set(Object.values(presets).map((preset) => preset.category))]
 
-	assert.deepEqual(categories.slice(0, 3), ['Outputs', 'Outputs: Start / Stop', 'Inputs'])
+	// Companion lists groups alphabetically; the number prefixes make that the intended order.
+	assert.deepEqual(categories, [...categories].sort())
+	assert.deepEqual(categories, [
+		'1. Inputs',
+		'2. Video Encoder 0 (Main)',
+		'5. Outputs',
+		'5. Outputs: Start / Stop',
+		'6. Device',
+		'7. Monitoring',
+		'8. Mosaic: Input 0 (4 x 3)',
+	])
 	assert.equal(presets.toggle_output_7.steps[0].down[0].actionId, 'ToggleSpecificOutput')
 	assert.equal(presets.toggle_output_7.feedbacks.length, 3)
 
@@ -293,4 +303,38 @@ test('SCTE-35 monitors start at "No cue yet" and show short readouts after a cue
 	const presets = instance.presets()
 	assert.match(presets.scte35LastCommandMonitor.style.text, /scte35_cue_short/)
 	assert.match(presets.scte35DecodedMonitor.style.text, /scte35_segment_short/)
+})
+
+test('Cancel clears the open segment so SEGMENT and the type feedback stop showing it', async (t) => {
+	const { instance } = await connectedInstance(t, {
+		...scteRoutes,
+		'DELETE /v2/encoders/data_encoders/49/splice_commands': { status: 204 },
+	})
+	const v = instance.variableValues
+
+	await instance.actionDefinitions.DecodeScte35Descriptor.callback(
+		{ options: { descriptorHex: '021c435545494800008e7fcf00005265c008080000000000000000340200' } },
+		context,
+	)
+	assert.equal(v.scte35_segment_short, '34 PPO Start')
+
+	await instance.actionDefinitions.SCTE35Splice.callback(
+		{ options: { scte35_type: 'Cancel', scte35_encoder_id: '49' } },
+		context,
+	)
+	assert.equal(v.scte35_cue_short, 'Cancel')
+	assert.equal(v.scte35_segment_short, 'Cancelled')
+	assert.equal(v.scte35_segmentation_event_id_hex, '')
+	const typeFeedback = instance.feedbackDefinitions.ScteLastDecodeType
+	assert.equal(typeFeedback.callback({ options: { decodeType: '34' } }), false)
+})
+
+test('fields that take variables have no digits-only pattern', async (t) => {
+	const { instance } = await connectedInstance(t, scteRoutes)
+	const all = [...Object.values(instance.actionDefinitions), ...Object.values(instance.feedbackDefinitions)]
+	for (const definition of all) {
+		for (const option of definition.options || []) {
+			if (option.useVariables) assert.equal(option.regex, undefined, `${definition.name}: ${option.id}`)
+		}
+	}
 })

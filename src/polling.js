@@ -129,10 +129,18 @@ module.exports = {
 		return true
 	},
 
-	/** One full state refresh. Single-flight: overlapping calls are skipped. */
-	async pollTick() {
+	/**
+	 * One full state refresh. Single-flight: overlapping calls are skipped, except that a
+	 * `rerun` call (after a device write) queues one more tick, because the tick already
+	 * running may have read the device before the write.
+	 */
+	async pollTick({ rerun = false } = {}) {
 		const connection = this.connection
-		if (!connection || this._pollingBusy) return
+		if (!connection) return
+		if (this._pollingBusy) {
+			if (rerun) this._pollAgain = true
+			return
+		}
 
 		this._pollingBusy = true
 		try {
@@ -158,6 +166,10 @@ module.exports = {
 			this.log('error', `polling: unhandled error in tick: ${error?.message || error}`)
 		} finally {
 			this._pollingBusy = false
+			if (this._pollAgain) {
+				this._pollAgain = false
+				if (this.connection === connection) void this.pollTick()
+			}
 		}
 	},
 
@@ -170,12 +182,12 @@ module.exports = {
 	 * because the appliance can acknowledge a write before its status changes.
 	 */
 	async requestActionRefresh() {
-		await this.pollTick()
+		await this.pollTick({ rerun: true })
 
 		clearTimeout(this._postActionPollTimer)
 		this._postActionPollTimer = setTimeout(() => {
 			this._postActionPollTimer = undefined
-			void this.pollTick()
+			void this.pollTick({ rerun: true })
 		}, POST_ACTION_FOLLOWUP_MS)
 	},
 

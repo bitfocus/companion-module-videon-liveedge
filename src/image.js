@@ -158,7 +158,7 @@ async function cropMosaicTileToPng64(mosaic, x, y, w, h, row, col, totalRows, to
 const BADGE_GLYPHS = require('./badge-glyphs')
 
 /** Where the ID's capital letters start, in 72 px button units: under the icon's glass outline. */
-const BADGE_CAP_TOP = 6.5
+const BADGE_CAP_TOP = 8.5
 /** Widest a label may be, in 72 px units: inside the glass outline with a little margin. */
 const BADGE_MAX_WIDTH = 52
 const decodedGlyphs = new Map()

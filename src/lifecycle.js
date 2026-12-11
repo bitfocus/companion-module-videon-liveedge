@@ -10,11 +10,13 @@ module.exports = {
 		this.STATE.module_version = MODULE_VERSION
 		this._pollFailures = 0
 		this._tickCount = 0
+		this._pollAgain = false
 		this._reconnectDelayMs = 0
 		this._lastVariableValues = null
 		this._definitionSignature = undefined
 		this._supervisor = undefined
 		this._supervisorCheckedAt = 0
+		this._supervisorFailures = 0
 		this._supervisorAuthWarned = false
 		this._typeWarning = undefined
 		this.resetThumbnailCache()
