@@ -5,6 +5,11 @@ const { cropMosaicTileToPng64, drawBadge, normalizeMeterLevel, renderContained, 
 const ICONS = require('./icons')
 
 const NOT_CONNECTED = { status: 'failed', response: 'Not connected' }
+/** Shown instead of the live thumbnail (and across the Mosaic) while an input has no signal. */
+const isImage = (buffer) =>
+	buffer.length > 3 &&
+	((buffer[0] === 0xff && buffer[1] === 0xd8) || (buffer[0] === 0x89 && buffer.toString('latin1', 1, 4) === 'PNG'))
+const NO_INPUT_SOURCE = { buffer: Buffer.from(ICONS.no_input_card.split(',')[1], 'base64'), etag: 'no-input' }
 /** Icons with an ID drawn in, keyed by icon and ID. The same pair always draws the same image. */
 const badgedIcons = new Map()
 /** How often to look again for Videon Supervisor on a device that didn't have it (e.g. after a firmware update). */
@@ -349,6 +354,8 @@ module.exports = {
 		this._thumbnails = new Map()
 		this._thumbnailRenderCache = new Map()
 		this._liveNaming = new Map()
+		/** Inputs currently showing the No Input card. */
+		this._noInputShown = new Set()
 	},
 
 	/** Download every input's thumbnail. `response.changed` reports whether any image differs. */
@@ -356,12 +363,24 @@ module.exports = {
 		const inputs = this.getLiveInputs()
 		const results = await Promise.all(
 			inputs.map(async ({ hw, suffixes }) => {
+				// No signal: the device keeps serving its last frame, so drop it and show the No Input card.
+				if (!this.inputHasSignal(hw)) {
+					const changed = !this._noInputShown.has(hw)
+					this._thumbnails.delete(hw)
+					this._noInputShown.add(hw)
+					return { status: 'success', changed }
+				}
+				// Back from No Input: show the new frame even if the device's file is unchanged.
+				const wasNoInput = this._noInputShown.delete(hw)
+
 				const result = await this.fetchLiveFile(hw, suffixes, (suffix) => `/CurrentThumb${suffix}.jpg`, true)
 				if (result.status !== 'success' || !result.response) return { ...result, status: 'failed' }
 
 				const buffer = Buffer.isBuffer(result.response) ? result.response : Buffer.from(result.response)
+				// Anything but a JPEG or PNG (an empty or error body) would fail every render, so keep the last good image.
+				if (!isImage(buffer)) return { status: 'failed', response: 'Thumbnail is not an image' }
 				const etag = crypto.createHash('sha1').update(buffer).digest('base64')
-				const changed = this._thumbnails.get(hw)?.etag !== etag
+				const changed = wasNoInput || this._thumbnails.get(hw)?.etag !== etag
 				if (changed) this._thumbnails.set(hw, { buffer, etag })
 				return { status: 'success', changed }
 			}),
@@ -396,8 +415,19 @@ module.exports = {
 		return promise
 	},
 
+	/** False only once the device has reported the input with no detected format. */
+	inputHasSignal(hw) {
+		return this.STATE[`in_channel_${Number(hw) || 0}_detected`] !== false
+	},
+
+	/** The image to show for an input: the No Input card while it has no signal, else its last thumbnail. */
+	thumbnailSource(hw) {
+		const input = Number(hw) || 0
+		return this.inputHasSignal(input) ? this._thumbnails.get(input) : NO_INPUT_SOURCE
+	},
+
 	getThumbnailPng64(width, height, hw = 0) {
-		const source = this._thumbnails.get(Number(hw) || 0)
+		const source = this.thumbnailSource(hw)
 		if (!source || !width || !height) return Promise.resolve(null)
 
 		return this._cachedRender(`in${hw}:${width}x${height}`, source.etag, () =>
@@ -407,7 +437,7 @@ module.exports = {
 
 	getThumbnailTilePng64(width, height, row, col, totalRows = 3, totalCols = 4, hw = 0) {
 		const input = Number(hw) || 0
-		const source = this._thumbnails.get(input)
+		const source = this.thumbnailSource(input)
 		if (!source || !width || !height) return Promise.resolve(null)
 
 		const safeRow = Math.max(0, Math.min(totalRows - 1, Number(row) || 0))
@@ -516,6 +546,7 @@ module.exports = {
 				if (hwChannels.includes(hw)) continue
 				for (const suffix of INPUT_STATE_SUFFIXES) delete this.STATE[`in_channel_${hw}_${suffix}`]
 				this._thumbnails.delete(hw)
+				this._noInputShown.delete(hw)
 				this._liveNaming.delete(hw)
 			}
 			this.STATE.in_channel_hw = hwChannels.sort((a, b) => a - b)

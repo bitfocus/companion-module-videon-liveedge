@@ -48,7 +48,7 @@ Text fields that accept variables (bitrates, SCTE-35 fields, thresholds) can use
 | Input: Signal Detected                     | Green with a signal, red without.                                      |
 | Input: Source Selected / Source and Format | The selected source and detected format.                               |
 | Audio: Level Above Threshold               | True when the chosen channel is above a dB level.                      |
-| Thumbnail: Live Image                      | The live picture of the chosen input.                                  |
+| Thumbnail: Live Image                      | The live picture of the chosen input; NO INPUT while it has no signal. |
 | Thumbnail: Mosaic Tile                     | One tile of a 4 x 3 picture wall, with audio meters below the picture. |
 | SCTE-35: Last Segmentation Type            | True when the last cue sent or decoded matches the chosen type.        |
 
@@ -113,6 +113,7 @@ Buttons placed from presets are ready to use. If you build a thumbnail button by
 ### Troubleshooting
 
 - **No health data or Input 1 actions on a Max:** set Model to Max V1 or Max V2. A warning is logged when a two-input device is set to Node.
-- **Thumbnail shows "Waiting":** check the input has a signal and that the device's thumbnail output is enabled.
+- **Thumbnail shows NO INPUT:** the input has no signal; check the source and cable. Thumbnail and Mosaic keys show the live picture again as soon as the signal returns.
+- **Thumbnail shows "Waiting":** the input has a signal but no picture has arrived; check that the device's thumbnail output is enabled and running.
 - **SCTE-35 command fails:** the device needs an SCTE-35 data encoder on the selected input. The log names the encoders that were found.
 - **Switching a Max input back to the test pattern:** the Max's API can be unavailable for up to a minute while it reconfigures; the module reconnects by itself.

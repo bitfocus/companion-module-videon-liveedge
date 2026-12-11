@@ -340,6 +340,23 @@ function render(body) {
 
 const rendered = Object.fromEntries(Object.entries(ICONS).map(([name, body]) => [name, render(body)]))
 
+// 16:9 card used in place of the live thumbnail (and across the Mosaic) while an input
+// has no signal. The module letterboxes it like a real thumbnail.
+const NO_INPUT_CARD =
+	`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180">` +
+	`<rect width="320" height="180" fill="#121116"/>` +
+	`<rect x="6" y="6" width="308" height="168" rx="10" fill="none" stroke="${C.slate}" stroke-width="2"/>` +
+	`<rect x="122" y="30" width="76" height="52" rx="7" fill="none" stroke="${C.light}" stroke-width="5"/>` +
+	line(160, 82, 160, 94, C.light, 5) +
+	line(142, 96, 178, 96, C.light, 5) +
+	line(118, 100, 202, 24, '#121116', 13) +
+	line(118, 100, 202, 24, C.orange, 6) +
+	text('NO INPUT', 160, 146, 34, { fill: C.light, weight: 800, spacing: 2 }) +
+	`</svg>`
+rendered.no_input_card = Buffer.from(
+	new Resvg(NO_INPUT_CARD, { font: { loadSystemFonts: true }, fitTo: { mode: 'width', value: 640 } }).render().asPng(),
+)
+
 const lines = Object.entries(rendered).map(
 	([name, png]) => `\t${name}: 'data:image/png;base64,${png.toString('base64')}',`,
 )

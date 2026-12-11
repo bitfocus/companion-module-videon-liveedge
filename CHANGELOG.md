@@ -21,6 +21,7 @@
 - SCTE-35 Splice Insert presets for 15 s and 90 s, alongside 30 s and 60 s.
 - Cycle Source shows small HDMI and SDI connectors joined by two matching curved arrows, and its text stays on one line under the icon.
 - On Auto, an input shows the connector Auto picked (e.g. SDI) on the Cycle Source and Signal keys; the Auto source button stays lit. The input's video_input variable now names the connector in use.
+- Thumbnails and Mosaic tiles show a NO INPUT card while an input has no signal, instead of freezing on the last picture; the live picture returns with the signal.
 - New variables: device_name_short, in_channel_N_format and in_channel_N_video_input_setting (the chosen source, e.g. Auto).
 - A reboot or reset that the device doesn't answer (it goes down mid-request) is reported as requested, not as a failure.
 - Encoder and output actions with nothing selected say so, instead of a misleading "does not expose bitrate" error.
