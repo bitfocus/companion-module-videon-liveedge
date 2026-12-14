@@ -8,8 +8,8 @@
  * Pass a path to also write a contact sheet for reviewing the set.
  *
  * Style: Videon's palette and its geometric, rounded line work, with the orange
- * triangle as the recurring accent. The Videon logo itself is not reproduced;
- * supplied protocol marks are embedded as their own unmodified artwork.
+ * triangle as the recurring accent. Protocols are shown as lettering, not their logos;
+ * the supplied Videon mark is embedded as its own unmodified artwork.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -21,14 +21,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ICON_SIZE = 216
 
 // Brand marks stay as supplied; the generator only places them on the shared glass tile.
-// The SRT mark is cropped to its letters: the "Secure Reliable Transport" tagline is
-// unreadable at key size and collided with the output name Companion writes below it.
-const SRT_LETTERS = { x: 12, y: 11, w: 146, h: 38 } // opaque letters span x 13-156, y 12-47 of the 170 x 120 asset
-const srtLetters = await Jimp.read(join(ROOT, 'assets', 'icons', 'mark-srt.png'))
-srtLetters.crop(SRT_LETTERS)
 const RASTER_MARKS = {
-	srt: (await srtLetters.getBuffer('image/png')).toString('base64'),
-	zixi: readFileSync(join(ROOT, 'assets', 'icons', 'mark-zixi.png')).toString('base64'),
 	videon: readFileSync(join(ROOT, 'assets', 'icons', 'mark-videon.png')).toString('base64'),
 }
 
@@ -216,11 +209,13 @@ const glyph = {
 }
 
 // ---- protocol wordmarks ---------------------------------------------------------------
+const wordmark = (t) => text(t, 36, 35.5, 22, { family: COND, weight: 800, spacing: t.length > 3 ? 1.5 : 2.5 })
 const protocol = {
-	// letters only (146 x 38), a quarter text line below the protocol-tag centre line,
-	// above the two-line output name
-	srt: () => mark('srt', 8, 20.5, 56, 56 * (38 / 146)),
-	zixi: () => mark('zixi', 7, 11, 58, 22),
+	// SRT and Zixi as plain lettering (no third-party logos), about the size the logos were:
+	// caps ~14 px tall, a quarter text line below the protocol-tag centre line, above the
+	// two-line output name
+	srt: () => wordmark('SRT'),
+	zixi: () => wordmark('ZIXI'),
 	tag: (t) =>
 		`<rect x="5" y="10" width="62" height="28" rx="8" fill="none" stroke="${C.light}" stroke-width="2.5"/>` +
 		tri(14, 24, 8) +
