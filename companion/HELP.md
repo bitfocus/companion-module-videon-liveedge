@@ -60,7 +60,7 @@ Device: `device_ip`, `device_name`, `serial_number`, `mac_address`, `healthInfoS
 System (newer firmware): `device_type`, `firmware_version`, `system_version`, `health_status`, `health_warnings`, `cpu_temperature`, `cpu_percent`.
 Inputs: `in_channel_0_format` (e.g. 1080p60), `in_channel_0_detected_format`, `in_channel_0_video_input` (the connector in use; on Auto, the one Auto picked), `in_channel_0_video_input_setting` (the chosen source, e.g. Auto), `in_channel_0_detected` (and `in_channel_1_…` on Max).
 Device: `device_name_short` (the name cut to fit one line).
-Audio: `audio_level_summary`, `audio_level_ch1_db_200ms`, `audio_level_ch2_db_5s` and per input `in_channel_1_audio_level_summary` etc.
+Audio: `audio_levels` (raw JSON), `audio_level_summary`, `audio_level_ch1_db_200ms`, `audio_level_ch2_db_5s` and per input `in_channel_1_audio_levels`, `in_channel_1_audio_level_summary` etc.
 SCTE-35: `scte35_cue_short` and `scte35_segment_short` (short forms for buttons, "No cue yet" until the first cue), `scte35_last_command`, `scte35_last_command_detail`, `scte35_segmentation_type_id`, `scte35_segmentation_event_id_hex`, `scte35_duration_seconds` and more.
 Outputs and encoders: `out_stream_ids`, `out_streams_info`, `vid_encoder_info`, `aud_encoder_info` (JSON, for advanced use).
 

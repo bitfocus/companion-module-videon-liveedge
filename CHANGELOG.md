@@ -24,7 +24,7 @@
 - Thumbnails and Mosaic tiles show a NO INPUT card while an input has no signal, instead of freezing on the last picture; the live picture returns with the signal.
 - SRT and Zixi output keys show "SRT" and "ZIXI" as lettering instead of the protocol logos, so nothing runs into the output name. Output names on output keys are top-justified: a one-line name starts on the same line as a two-line one.
 - The module is listed in Companion as "Videon LiveEdge" (its display name was the module id).
-- New variables: device_name_short, in_channel_N_format and in_channel_N_video_input_setting (the chosen source, e.g. Auto).
+- New variables: device_name_short, in_channel_N_format, in_channel_N_video_input_setting (the chosen source, e.g. Auto) and in_channel_N_audio_levels (each input's raw audio levels, which were stored but not published).
 - A reboot or reset that the device doesn't answer (it goes down mid-request) is reported as requested, not as a failure.
 - Encoder and output actions with nothing selected say so, instead of a misleading "does not expose bitrate" error.
 - Encoder and input IDs (and HOLD) are drawn into the preset icons, centred at the top with space below the icon's outline, so they look the same in every Companion version; Companion's top-centred text is used until they're drawn.

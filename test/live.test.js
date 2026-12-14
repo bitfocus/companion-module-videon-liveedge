@@ -57,6 +57,26 @@ test('Max fetches audio levels per input by in_channel_id', async () => {
 	assert.equal(instance.STATE.in_channel_1_audio_level_summary, 'CH1: -30.0 dB | CH2: -30.0 dB')
 })
 
+test('every audio level value the module stores is a published variable', async () => {
+	const instance = maxInstance()
+	let definitions = []
+	instance.setVariableDefinitions = (list) => (definitions = list)
+	instance.updateVariableDefinitions()
+	const published = new Set(definitions.map((definition) => definition.variableId))
+	instance.connection = fakeLiveConnection({
+		'/audio_levels32.json': levels(-10),
+		'/audio_levels48.json': levels(-30),
+	})
+
+	await instance.refreshAudioLevels()
+	const stored = Object.keys(instance.STATE).filter((key) => key.includes('audio_level'))
+	assert.ok(stored.includes('in_channel_1_audio_levels'))
+	assert.deepEqual(
+		stored.filter((key) => !published.has(key)),
+		[],
+	)
+})
+
 test('Max thumbnails are fetched and rendered per input', async () => {
 	const instance = maxInstance()
 	const red = await jpeg(0xff0000ff)
