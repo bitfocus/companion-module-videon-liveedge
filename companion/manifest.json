@@ -1,7 +1,7 @@
 {
 	"$schema": "../node_modules/@companion-module/base/assets/manifest.schema.json",
 	"id": "videon-liveedge",
-	"name": "videon-liveedge",
+	"name": "Videon LiveEdge",
 	"shortname": "liveedge",
 	"description": "Control and monitor Videon LiveEdge Max and Node encoders: outputs, inputs, encoders, SCTE-35, thumbnails and health.",
 	"version": "0.0.0",
