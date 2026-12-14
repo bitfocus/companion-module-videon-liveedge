@@ -28,7 +28,7 @@
 	},
 	"prettier": "@companion-module/tools/.prettierrc.json",
 	"devDependencies": {
-		"@companion-module/tools": "2.8.0",
+		"@companion-module/tools": "2.9.1",
 		"@resvg/resvg-js": "^2.6.2",
 		"eslint": "^9.36.0",
 		"prettier": "^3.6.2"
