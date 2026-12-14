@@ -173,10 +173,6 @@ module.exports = {
 		}
 	},
 
-	pollNow() {
-		return this.pollTick()
-	},
-
 	/**
 	 * Refresh immediately after a device write, then once more shortly after,
 	 * because the appliance can acknowledge a write before its status changes.

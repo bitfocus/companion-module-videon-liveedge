@@ -26,11 +26,10 @@ const RASTER_MARKS = {
 }
 
 // Videon palette (videonlabs.com)
-export const C = {
+const C = {
 	charcoal: '#24222A',
 	orange: '#FF6900',
 	violet: '#9E00FF',
-	purple: '#321C57',
 	slate: '#635F70',
 	grey: '#919094',
 	light: '#F2F1F5',
@@ -116,11 +115,6 @@ const glyph = {
 			.join(''),
 	auto: () =>
 		ring(36, 25, 15, C.light, 3) + text('A', 36, 32, 20, { fill: C.orange, family: SANS, weight: 800, spacing: 0 }),
-	cycle: () =>
-		`<path d="M22 25 A14 14 0 0 1 48 18" fill="none" stroke="${C.light}" stroke-width="3.5" stroke-linecap="round"/>` +
-		tri(50, 18, 9) +
-		`<path d="M50 25 A14 14 0 0 1 24 32" fill="none" stroke="${C.light}" stroke-width="3.5" stroke-linecap="round"/>` +
-		`<g transform="rotate(180 22 32)">${tri(22, 32, 9)}</g>`,
 	// Small HDMI (left) and SDI (right) connectors on one circle, joined by two equal arcs that
 	// run clockwise; each arrowhead points along the arc where it ends.
 	swapConnectors: () => {
@@ -175,11 +169,6 @@ const glyph = {
 		line(36, 20, 36, 42, C.light, 3.5) +
 		`<path d="M28 42 L36 20 L44 42" fill="none" stroke="${C.light}" stroke-width="3" stroke-linejoin="round"/>` +
 		`<path d="M26 12 A13 13 0 0 0 26 28 M46 12 A13 13 0 0 1 46 28" fill="none" stroke="${C.orange}" stroke-width="3" stroke-linecap="round"/>`,
-	play: () => ring(36, 24, 17, C.light, 3) + tri(38, 24, 15),
-	stop: () => ring(36, 24, 17, C.light, 3) + `<rect x="28" y="16" width="16" height="16" rx="3" fill="${C.orange}"/>`,
-	refresh: () =>
-		`<path d="M50 24 A14 14 0 1 1 44 12" fill="none" stroke="${C.light}" stroke-width="3.5" stroke-linecap="round"/>` +
-		tri(47, 11, 10),
 	power: () =>
 		`<path d="M26 14 A15 15 0 1 0 46 14" fill="none" stroke="${C.orange}" stroke-width="4" stroke-linecap="round"/>` +
 		line(36, 10, 36, 25, C.light, 4),
@@ -202,10 +191,6 @@ const glyph = {
 			.join('') +
 		`<path d="M30 42 H52" fill="none" stroke="${C.orange}" stroke-width="3" stroke-linecap="round"/>` +
 		`<g transform="rotate(180 28 42)">${tri(28, 42, 8)}</g>`,
-	arrow: (up) =>
-		up
-			? `<path d="M24 30 L36 18 L48 30" fill="none" stroke="${C.orange}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`
-			: `<path d="M24 18 L36 30 L48 18" fill="none" stroke="${C.orange}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`,
 }
 
 // ---- protocol wordmarks ---------------------------------------------------------------
@@ -268,8 +253,6 @@ const ICONS = {
 	out_udp: protocol.tag('UDP'),
 	out_rec: protocol.tag('REC'),
 	out_generic: glyph.broadcast(),
-	out_start: glyph.play(),
-	out_stop: glyph.stop(),
 	// bulk outputs
 	all_start: full(tri(30, 24, 18) + tri(44, 24, 18, C.light), 'START ALL'),
 	all_stop: full(`<rect x="22" y="12" width="28" height="24" rx="5" fill="${C.orange}"/>`, 'STOP ALL'),
@@ -279,7 +262,6 @@ const ICONS = {
 	src_tpg: full(glyph.colourBars(), 'TPG'),
 	src_auto: full(glyph.auto(), 'AUTO'),
 	src_cycle: glyph.swapConnectors(),
-	input_signal: glyph.wave(),
 	// input signal monitor: the connector in use (set by feedback), small, under the drawn "IN n"
 	in_signal: compact(glyph.wave()),
 	in_sdi: compact(glyph.bnc()),

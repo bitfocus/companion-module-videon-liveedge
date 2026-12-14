@@ -122,10 +122,6 @@ async function renderMosaic(sourceBuffer, mosaicWidth, mosaicHeight, leftLevel, 
 	return mosaic
 }
 
-function cropToPng64(mosaic, x, y, w, h) {
-	return toPng64(mosaic.clone().crop({ x, y, w, h }))
-}
-
 /** Add the visible plastic divider on edges shared with adjacent mosaic buttons. */
 function maskMosaicInteriorEdges(image, row, col, totalRows, totalCols) {
 	const { width, height } = image.bitmap
@@ -216,7 +212,6 @@ async function drawBadge(iconDataUrl, text) {
 module.exports = {
 	drawBadge,
 	cropMosaicTileToPng64,
-	cropToPng64,
 	normalizeMeterLevel,
 	renderContained,
 	renderMosaic,
