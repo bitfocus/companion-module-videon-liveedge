@@ -58,7 +58,7 @@ test('every output control uses its protocol icon, including start and stop pres
 	const { presets } = await presetsFor(t)
 	const icons = require('../src/icons')
 
-	assert.equal(presets.toggle_output_50.style.text, 'SRT 50')
+	assert.equal(presets.toggle_output_50.style.text, 'SRT 50\\n\u200B', 'a one-line name gets an invisible second line')
 	assert.equal(presets.toggle_output_50.style.png64, icons.out_srt)
 	assert.equal(presets.start_output_SRT_50_50.style.png64, icons.out_srt)
 	assert.equal(presets.stop_output_SRT_50_50.style.png64, icons.out_srt)

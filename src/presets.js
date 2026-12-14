@@ -147,6 +147,8 @@ const NAME_LINE_LENGTH = 7
 /**
  * Wrap a name the way Companion would and keep the first two lines, so a long output
  * name doesn't run over its icon: "HLS 720P to Snapshot" -> "HLS\n720P to".
+ * A one-line name gets an invisible second line, so on the bottom-aligned key it starts
+ * on the same line as a two-line name (top-justified) rather than dropping to the edge.
  */
 function twoLines(name, width = NAME_LINE_LENGTH) {
 	const lines = []
@@ -162,6 +164,7 @@ function twoLines(name, width = NAME_LINE_LENGTH) {
 		if (lines.length === 2) break
 	}
 	if (current && lines.length < 2) lines.push(current)
+	if (lines.length === 1) lines.push('\u200B')
 	return lines.join('\\n')
 }
 
